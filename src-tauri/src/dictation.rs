@@ -7,7 +7,7 @@ use crate::observe::observe;
 use crate::platform::{PasteOutcome, Platform, insert_into};
 use serde_json::{Value, json};
 use voozi_core::asr::Transcriber;
-use voozi_core::audio::{rms, to_16k_mono};
+use voozi_core::audio::{auto_level, rms, speech_level_db, to_16k_mono};
 use voozi_core::dictionary::Dictionary;
 use voozi_core::history::{History, HistoryItem};
 use voozi_core::learning::{LearnEvent, learn, undo};
@@ -23,6 +23,11 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// Below this RMS the recording is treated as silence (Whisper invents text for silence).
 const SILENCE_RMS: f32 = 0.002;
+
+/// Speech level (dBFS) below which nothing was said, even after auto-leveling.
+const QUIET_DB: f32 = -60.0;
+
+pub const DIDNT_CATCH: &str = "Didn't catch that. Is your mic muted?";
 
 pub const MIC_BLOCKED: &str = if cfg!(target_os = "macos") {
     "Voozi can't hear your microphone. Allow it in System Settings, Privacy & Security, Microphone."
@@ -55,6 +60,8 @@ pub enum Outcome {
     Blocked { text: String },
     SecureInput { text: String },
     Empty,
+    /// Audio arrived but nothing speech-like came out of it.
+    Quiet,
     Failed { message: String },
 }
 
@@ -102,14 +109,19 @@ impl Deps {
 }
 
 /// Speech to inserted text.
-pub async fn process(deps: &Deps, samples_16k: Vec<f32>) -> Outcome {
+pub async fn process(deps: &Deps, mut samples_16k: Vec<f32>) -> Outcome {
     // A real microphone always has some noise; exact zeros mean the OS is
     // withholding audio (permission denied on macOS).
     if !samples_16k.is_empty() && samples_16k.iter().all(|s| *s == 0.0) {
         return Outcome::Failed { message: MIC_BLOCKED.into() };
     }
-    if samples_16k.is_empty() || rms(&samples_16k) < SILENCE_RMS {
+    if samples_16k.is_empty() {
         return Outcome::Empty;
+    }
+    let gain = auto_level(&mut samples_16k);
+    eprintln!("level: speech {:.0} dB after {:.0} dB gain", speech_level_db(&samples_16k), gain);
+    if speech_level_db(&samples_16k) < QUIET_DB || rms(&samples_16k) < SILENCE_RMS {
+        return Outcome::Quiet;
     }
     let settings = deps.settings.lock().unwrap().clone();
     let asr = deps.asr.clone();
@@ -122,7 +134,7 @@ pub async fn process(deps: &Deps, samples_16k: Vec<f32>) -> Outcome {
     };
     let asr_ms = t.elapsed().as_millis();
     if raw.is_empty() {
-        return Outcome::Empty;
+        return Outcome::Quiet;
     }
     let dict = deps.dict.lock().unwrap().clone();
     let t = Instant::now();
@@ -344,6 +356,7 @@ fn run(
                             return overlay(&emit, "error", Some("Another app is blocking typing (Secure Input). Text copied."));
                         }
                         Outcome::Empty => return overlay(&emit, "hidden", None),
+                        Outcome::Quiet => return overlay(&emit, "error", Some(DIDNT_CATCH)),
                         Outcome::Failed { message } => return overlay(&emit, "error", Some(&message)),
                     };
                     drop(_turn);
@@ -371,6 +384,7 @@ pub(crate) mod tests {
     use crate::local_engine::{Candidate, LocalEngine, Running};
     use crate::platform::{ClipboardSnapshot, FieldText};
     use async_trait::async_trait;
+    use voozi_core::audio::{SILENT_DB, speech_level_db};
     use voozi_core::providers::{OllamaProvider, Skip};
     use voozi_core::settings::{Language, LocalEngineKind};
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -424,6 +438,57 @@ pub(crate) mod tests {
         }
     }
 
+    struct LevelAsr(Arc<Mutex<f32>>);
+    impl Transcriber for LevelAsr {
+        fn transcribe(&self, s: &[f32], _l: Language) -> anyhow::Result<String> {
+            *self.0.lock().unwrap() = speech_level_db(s);
+            Ok("hello there".into())
+        }
+    }
+
+    /// 2 s at 16 kHz of a 200 Hz sine, 300 ms on / 200 ms off, whose speech level is `level_db`.
+    fn bursts(level_db: f32) -> Vec<f32> {
+        let amp = 10f32.powf(level_db / 20.0) * 2f32.sqrt();
+        (0..32_000)
+            .map(|i| if i % 8_000 < 4_800 { amp * (2.0 * std::f32::consts::PI * 200.0 * i as f32 / 16_000.0).sin() } else { 0.0 })
+            .collect()
+    }
+
+    /// 2 s of LCG white noise scaled to `level_db` RMS.
+    fn hiss(level_db: f32) -> Vec<f32> {
+        let mut x = 1u32;
+        let raw: Vec<f32> = (0..32_000)
+            .map(|_| {
+                x = x.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                x as f32 / u32::MAX as f32 * 2.0 - 1.0
+            })
+            .collect();
+        let k = 10f32.powf(level_db / 20.0) / rms(&raw);
+        raw.iter().map(|s| s * k).collect()
+    }
+
+    #[tokio::test]
+    async fn call_level_speech_is_boosted_before_whisper() {
+        // in-call summed level from the spec's probe
+        let seen = Arc::new(Mutex::new(SILENT_DB));
+        let p = Arc::new(FakePlatform::new(vec![field("", 1)]));
+        let d = Deps { asr: Arc::new(LevelAsr(seen.clone())), ..deps(p, "", Arc::new(Echo)) };
+        assert!(matches!(process(&d, bursts(-53.0)).await, Outcome::Inserted { .. }));
+        assert!(*seen.lock().unwrap() > -24.0);
+    }
+
+    #[tokio::test]
+    async fn empty_whisper_result_is_quiet() {
+        let d = deps(Arc::new(FakePlatform::new(vec![field("", 1)])), "", Arc::new(Echo));
+        assert_eq!(process(&d, speech()).await, Outcome::Quiet);
+    }
+
+    #[tokio::test]
+    async fn steady_quiet_noise_is_quiet() {
+        let d = deps(Arc::new(FakePlatform::new(vec![field("", 1)])), "invented words", Arc::new(Echo));
+        assert_eq!(process(&d, hiss(-70.0)).await, Outcome::Quiet);
+    }
+
     /// Loud enough to pass the silence gate.
     fn speech() -> Vec<f32> {
         (0..16_000).map(|i| ((i as f32) * 0.05).sin() * 0.3).collect()
@@ -467,7 +532,7 @@ pub(crate) mod tests {
             other => panic!("expected Failed, got {other:?}"),
         }
         // Quiet but real input is still just silence.
-        assert_eq!(process(&d, vec![0.0001; 16_000]).await, Outcome::Empty);
+        assert_eq!(process(&d, vec![0.0001; 16_000]).await, Outcome::Quiet);
     }
 
     #[tokio::test]
