@@ -538,7 +538,7 @@ pub fn accessibility_status(state: State<AppState>) -> bool {
 pub async fn request_microphone() -> bool {
     tauri::async_runtime::spawn_blocking(|| {
         let mut r = crate::capture::Recorder::default();
-        if r.start(std::sync::mpsc::channel().0).is_err() {
+        if r.start(std::sync::mpsc::channel::<crate::capture::MicEvent>().0).is_err() {
             return false;
         }
         std::thread::sleep(Duration::from_millis(400));

@@ -1,6 +1,6 @@
 //! One dictation: speech to text, cleanup, insertion, then watching the field
 //! to learn from the user's corrections (spec s3, s4).
-use crate::capture::Recorder;
+use crate::capture::{MicEvent, Recorder};
 use crate::gesture::{Action, Gesture, Input};
 use crate::hotkey::HotkeyEvent;
 use crate::observe::observe;
@@ -262,11 +262,18 @@ impl Controller {
         warm: Arc<AtomicBool>,
         rt: tokio::runtime::Handle,
     ) {
-        let (level_tx, level_rx) = channel::<f32>();
+        let (level_tx, level_rx) = channel::<MicEvent>();
         let level_emit = emit.clone();
         std::thread::spawn(move || {
-            for level in level_rx {
-                level_emit("overlay-state", json!({ "state": "recording", "level": level }));
+            for ev in level_rx {
+                match ev {
+                    MicEvent::Level(level) => {
+                        level_emit("overlay-state", json!({ "state": "recording", "level": level }))
+                    }
+                    MicEvent::Lost => {
+                        level_emit("overlay-state", json!({ "state": "error", "message": "Mic disconnected" }))
+                    }
+                }
             }
         });
         std::thread::Builder::new()
@@ -282,7 +289,7 @@ fn run(
     emit: Emit,
     warm: Arc<AtomicBool>,
     rt: tokio::runtime::Handle,
-    level_tx: Sender<f32>,
+    level_tx: Sender<MicEvent>,
 ) {
     let mut gesture = Gesture::default();
     let mut recorder = Recorder::default();
