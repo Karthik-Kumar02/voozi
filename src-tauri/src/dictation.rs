@@ -515,6 +515,17 @@ pub(crate) mod tests {
         assert_eq!(process(&d, hiss(-70.0)).await, Outcome::Quiet);
     }
 
+    #[tokio::test]
+    async fn noise_with_a_click_is_quiet() {
+        let mut s = hiss(-70.0);
+        let amp = 10f32.powf(-40.0 / 20.0) * 2f32.sqrt();
+        for (i, x) in s[16_000..16_320].iter_mut().enumerate() {
+            *x = amp * (2.0 * std::f32::consts::PI * 1_000.0 * i as f32 / 16_000.0).sin();
+        }
+        let d = deps(Arc::new(FakePlatform::new(vec![field("", 1)])), "invented words", Arc::new(Echo));
+        assert_eq!(process(&d, s).await, Outcome::Quiet);
+    }
+
     /// Loud enough to pass the silence gate.
     fn speech() -> Vec<f32> {
         (0..16_000).map(|i| ((i as f32) * 0.05).sin() * 0.3).collect()

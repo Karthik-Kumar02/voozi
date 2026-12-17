@@ -160,3 +160,13 @@ fn steady_noise_is_not_boosted() {
     let mut s = hiss(-70.0);
     assert_eq!(auto_level(&mut s), 0.0);
 }
+
+#[test]
+fn noise_with_a_click_is_not_boosted() {
+    let mut s = hiss(-70.0);
+    let amp = 10f32.powf(-40.0 / 20.0) * 2f32.sqrt();
+    for (i, x) in s[16_000..16_320].iter_mut().enumerate() {
+        *x = amp * (2.0 * std::f32::consts::PI * 1_000.0 * i as f32 / 16_000.0).sin();
+    }
+    assert_eq!(auto_level(&mut s), 0.0);
+}
