@@ -3,6 +3,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { collapse, enter, flip, leave } from "./motion";
+import { type MicList, micOptions } from "./mics";
 import { GLOBE_WARNING, type ModelsStatus, gb, progressBar, startOnboarding } from "./onboarding";
 
 export type Settings = {
@@ -227,7 +228,7 @@ function keyProvider(p: Settings["provider"]) {
 }
 
 async function renderSettings(root: HTMLElement) {
-  const s = await invoke<Settings>("get_settings");
+  const [s, mics] = await Promise.all([invoke<Settings>("get_settings"), invoke<MicList>("list_mics")]);
   const kp = keyProvider(s.provider);
   const hasKey = kp ? await invoke<boolean>("has_api_key", { provider: kp }) : false;
   const hint = kp ? "Only your transcript and dictionary words are sent to this provider." : "Everything stays on this computer.";
@@ -236,6 +237,7 @@ async function renderSettings(root: HTMLElement) {
     <div class="card">
       <label class="r"><span>Dictation key</span><select id="hotkey">${options(HOTKEYS.map((k) => [k, k] as [string, string]), s.hotkey)}</select></label>
       <label class="r"><span>Language</span><select id="language">${options(LANGUAGES, s.language)}</select></label>
+      <label class="r"><span>Microphone</span><select id="mic">${options(micOptions(mics, s.mic), s.mic ?? "")}</select></label>
     </div>
     <p id="globe" class="status bad"></p>
     <h2 class="grp">Engine</h2>
@@ -273,6 +275,7 @@ async function renderSettings(root: HTMLElement) {
   };
   const val = (id: string) => root.querySelector<HTMLSelectElement>(id)!.value;
   root.querySelector("#language")!.addEventListener("change", () => save({ language: val("#language") as Settings["language"] }));
+  root.querySelector("#mic")!.addEventListener("change", () => save({ mic: val("#mic") || null }));
   root.querySelector("#provider")!.addEventListener("change", async () => {
     const v = val("#provider") as Choice;
     await save(v === "ollama" ? { provider: "local", local_engine: "ollama" } : v === "local" ? { provider: "local", local_engine: "bundled" } : { provider: v }, true);
