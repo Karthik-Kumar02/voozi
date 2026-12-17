@@ -133,7 +133,16 @@ fn v1_file_loads_as_ollama_upgrader() {
     let s: Settings = serde_json::from_str(v1).unwrap();
     assert_eq!(s.local_engine, LocalEngineKind::Ollama);
     assert_eq!(s.speed, None);
+    assert_eq!(s.mic, None);
     assert!(!s.builtin_offer_done);
+}
+
+#[test]
+fn mic_setting_round_trips_and_old_files_mean_default() {
+    let s = Settings { mic: Some("MacBook Pro Microphone".into()), ..Settings::default() };
+    let back: Settings = serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
+    assert_eq!(back.mic.as_deref(), Some("MacBook Pro Microphone"));
+    assert_eq!(Settings::default().mic, None);
 }
 
 #[test]

@@ -16,6 +16,7 @@ export type Settings = {
   local_engine: "bundled" | "ollama";
   speed: "best" | "fast" | null;
   builtin_offer_done: boolean;
+  mic: string | null;
 };
 type Entry = {
   word: string;
