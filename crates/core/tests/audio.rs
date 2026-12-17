@@ -1,4 +1,6 @@
-use voozi_core::audio::{downmix, rms, to_16k_mono};
+use voozi_core::audio::{
+    CEILING, MAX_GAIN_DB, SILENT_DB, auto_level, downmix, rms, speech_level_db, to_16k_mono,
+};
 
 #[test]
 fn stereo_48k_to_16k_mono_length() {
@@ -83,4 +85,78 @@ fn whisper_transcribes_fixture() {
     let pcm = to_16k_mono(&samples, spec.channels, spec.sample_rate);
     let text = asr.transcribe(&pcm, Language::Auto).unwrap();
     assert!(text.to_lowercase().contains("hello"), "got: {text}");
+}
+
+/// 2 s at 16 kHz of a 200 Hz sine, 300 ms on / 200 ms off, whose speech level is `level_db`.
+fn bursts(level_db: f32) -> Vec<f32> {
+    let amp = 10f32.powf(level_db / 20.0) * 2f32.sqrt();
+    (0..32_000)
+        .map(|i| if i % 8_000 < 4_800 { amp * (2.0 * std::f32::consts::PI * 200.0 * i as f32 / 16_000.0).sin() } else { 0.0 })
+        .collect()
+}
+
+/// 2 s of LCG white noise scaled to `level_db` RMS.
+fn hiss(level_db: f32) -> Vec<f32> {
+    let mut x = 1u32;
+    let raw: Vec<f32> = (0..32_000)
+        .map(|_| {
+            x = x.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            x as f32 / u32::MAX as f32 * 2.0 - 1.0
+        })
+        .collect();
+    let k = 10f32.powf(level_db / 20.0) / rms(&raw);
+    raw.iter().map(|s| s * k).collect()
+}
+
+#[test]
+fn speech_level_ignores_pauses() {
+    assert!((speech_level_db(&bursts(-40.0)) + 40.0).abs() < 0.5);
+    assert_eq!(speech_level_db(&[]), SILENT_DB);
+}
+
+#[test]
+fn quiet_speech_is_raised() {
+    for (input, want) in [(-45.0, -20.0), (-55.0, -25.0)] {
+        let mut s = bursts(input);
+        auto_level(&mut s);
+        let got = speech_level_db(&s);
+        assert!((got - want).abs() < 1.0, "{input} -> {got}");
+    }
+}
+
+#[test]
+fn normal_speech_is_untouched() {
+    let mut s = bursts(-15.0);
+    let before = s.clone();
+    assert_eq!(auto_level(&mut s), 0.0);
+    assert_eq!(s, before);
+}
+
+#[test]
+fn quiet_speech_with_a_click_never_passes_minus_1_dbfs() {
+    let mut s = bursts(-50.0);
+    s[1000] = 1.0;
+    s[2000] = -1.0;
+    assert!(auto_level(&mut s) > 0.0);
+    assert!(s.iter().all(|x| x.abs() <= CEILING), "{}", s.iter().fold(0.0f32, |m, x| m.max(x.abs())));
+}
+
+#[test]
+fn silence_stays_silent() {
+    let mut s = vec![0.0; 32_000];
+    auto_level(&mut s);
+    assert!(s.iter().all(|x| *x == 0.0));
+}
+
+#[test]
+fn boost_stops_at_the_cap() {
+    let mut s = bursts(-90.0);
+    assert_eq!(auto_level(&mut s), MAX_GAIN_DB);
+    assert!((speech_level_db(&s) + 60.0).abs() < 1.0);
+}
+
+#[test]
+fn steady_noise_is_not_boosted() {
+    let mut s = hiss(-70.0);
+    assert_eq!(auto_level(&mut s), 0.0);
 }
