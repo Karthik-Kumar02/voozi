@@ -29,6 +29,61 @@ pub(crate) fn chunk_level(chunk: &[f32], channels: u16) -> f32 {
     voozi_core::audio::rms(&voozi_core::audio::downmix(chunk, channels))
 }
 
+/// Input devices for the Settings picker.
+#[derive(serde::Serialize)]
+pub struct MicList {
+    pub default: Option<String>,
+    pub names: Vec<String>,
+}
+
+fn device_name(d: &cpal::Device) -> Option<String> {
+    d.description().ok().map(|d| d.name().to_string())
+}
+
+/// Names of the input devices in host order; a device that will not describe
+/// itself is skipped and a failed enumeration gives an empty list.
+pub fn list_inputs() -> MicList {
+    let host = cpal::default_host();
+    MicList {
+        default: host.default_input_device().as_ref().and_then(device_name),
+        names: host.input_devices().map(|ds| ds.filter_map(|d| device_name(&d)).collect()).unwrap_or_default(),
+    }
+}
+
+#[derive(Debug, PartialEq)]
+pub(crate) enum Choice {
+    Default,
+    Index(usize),
+    Missing,
+}
+
+/// Which input to open: the default when nothing is wanted, else the first exact name match.
+pub(crate) fn choose(names: &[String], wanted: Option<&str>) -> Choice {
+    match wanted {
+        None => Choice::Default,
+        Some(w) => names.iter().position(|n| n == w).map_or(Choice::Missing, Choice::Index),
+    }
+}
+
+/// The device that was opened; `missing` is the wanted name when it was not found.
+pub struct Opened {
+    pub using: String,
+    pub missing: Option<String>,
+}
+
+/// The "not found" message, once per missing mic until it is found again.
+pub(crate) fn notice_once(warned: &mut Option<String>, opened: &Opened) -> Option<String> {
+    let Some(n) = &opened.missing else {
+        *warned = None;
+        return None;
+    };
+    if warned.as_ref() == Some(n) {
+        return None;
+    }
+    *warned = Some(n.clone());
+    Some(format!("{n} not found, using {}.", opened.using))
+}
+
 pub struct Recorder {
     stream: Option<cpal::Stream>,
     buf: Arc<Mutex<Vec<f32>>>,
@@ -43,11 +98,32 @@ impl Default for Recorder {
 }
 
 impl Recorder {
-    /// Start recording from the default input; mic levels go to `events` at 20 Hz,
-    /// and `Lost` once if the device disappears (what was captured stays in the buffer).
-    pub fn start(&mut self, events: Sender<MicEvent>) -> anyhow::Result<()> {
+    /// Start recording from the `wanted` input (the default when `None`, or when
+    /// the wanted one is not found); mic levels go to `events` at 20 Hz, and
+    /// `Lost` once if the device disappears (what was captured stays in the buffer).
+    pub fn start(&mut self, events: Sender<MicEvent>, wanted: Option<&str>) -> anyhow::Result<Opened> {
         self.stream = None;
-        let device = cpal::default_host().default_input_device().context("no microphone found")?;
+        let host = cpal::default_host();
+        let mut missing = None;
+        let device = match wanted {
+            None => host.default_input_device(),
+            Some(w) => {
+                let found: Vec<(String, cpal::Device)> = host
+                    .input_devices()
+                    .map(|ds| ds.filter_map(|d| device_name(&d).map(|n| (n, d))).collect())
+                    .unwrap_or_default();
+                let names: Vec<String> = found.iter().map(|(n, _)| n.clone()).collect();
+                match choose(&names, wanted) {
+                    Choice::Index(i) => found.into_iter().nth(i).map(|(_, d)| d),
+                    _ => {
+                        missing = Some(w.to_string());
+                        host.default_input_device()
+                    }
+                }
+            }
+        }
+        .context("no microphone found")?;
+        let using = device_name(&device).unwrap_or_else(|| "microphone".into());
         let supported = device.default_input_config().context("microphone unavailable")?;
         self.channels = supported.channels();
         self.rate = supported.sample_rate();
@@ -97,7 +173,7 @@ impl Recorder {
         .context("could not open the microphone")?;
         stream.play().context("could not start the microphone")?;
         self.stream = Some(stream);
-        Ok(())
+        Ok(Opened { using, missing })
     }
 
     /// Stop and return (samples, channels, rate).
@@ -124,5 +200,28 @@ mod tests {
         assert!(is_lost(cpal::ErrorKind::StreamInvalidated));
         assert!(!is_lost(cpal::ErrorKind::DeviceChanged));
         assert!(!is_lost(cpal::ErrorKind::DeviceBusy));
+    }
+
+    fn names(v: &[&str]) -> Vec<String> {
+        v.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn choose_takes_the_first_match() {
+        let n = names(&["MacBook Pro Microphone", "USB Mic", "USB Mic"]);
+        assert_eq!(choose(&n, None), Choice::Default);
+        assert_eq!(choose(&n, Some("USB Mic")), Choice::Index(1));
+        assert_eq!(choose(&n, Some("iPhone Microphone")), Choice::Missing);
+    }
+
+    #[test]
+    fn missing_mic_notice_shows_once_and_again_after_it_returns() {
+        let gone = Opened { using: "MacBook Pro Microphone".into(), missing: Some("USB Mic".into()) };
+        let back = Opened { using: "USB Mic".into(), missing: None };
+        let mut w = None;
+        assert_eq!(notice_once(&mut w, &gone).as_deref(), Some("USB Mic not found, using MacBook Pro Microphone."));
+        assert_eq!(notice_once(&mut w, &gone), None);
+        assert_eq!(notice_once(&mut w, &back), None);
+        assert!(notice_once(&mut w, &gone).is_some());
     }
 }

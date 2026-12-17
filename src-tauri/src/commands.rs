@@ -538,7 +538,7 @@ pub fn accessibility_status(state: State<AppState>) -> bool {
 pub async fn request_microphone() -> bool {
     tauri::async_runtime::spawn_blocking(|| {
         let mut r = crate::capture::Recorder::default();
-        if r.start(std::sync::mpsc::channel::<crate::capture::MicEvent>().0).is_err() {
+        if r.start(std::sync::mpsc::channel::<crate::capture::MicEvent>().0, None).is_err() {
             return false;
         }
         std::thread::sleep(Duration::from_millis(400));
@@ -547,6 +547,14 @@ pub async fn request_microphone() -> bool {
     })
     .await
     .unwrap_or(false)
+}
+
+/// The input devices for the Settings picker.
+#[tauri::command]
+pub async fn list_mics() -> crate::capture::MicList {
+    tauri::async_runtime::spawn_blocking(crate::capture::list_inputs)
+        .await
+        .unwrap_or(crate::capture::MicList { default: None, names: Vec::new() })
 }
 
 /// Open an OS settings page: "accessibility", "input_monitoring", "keyboard"

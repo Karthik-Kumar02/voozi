@@ -1,6 +1,6 @@
 //! One dictation: speech to text, cleanup, insertion, then watching the field
 //! to learn from the user's corrections (spec s3, s4).
-use crate::capture::{MicEvent, Recorder};
+use crate::capture::{notice_once, MicEvent, Recorder};
 use crate::gesture::{Action, Gesture, Input};
 use crate::hotkey::HotkeyEvent;
 use crate::observe::observe;
@@ -293,6 +293,10 @@ fn run(
 ) {
     let mut gesture = Gesture::default();
     let mut recorder = Recorder::default();
+    // The mic last reported missing, so the notice shows once per absence.
+    let mut warned: Option<String> = None;
+    // The missing-mic notice of the recording in progress, shown when it ends.
+    let mut notice: Option<String> = None;
     // The observation of the previous dictation: its cancel flag and Enter line.
     let watching: Arc<Mutex<Option<(Arc<AtomicBool>, Sender<()>)>>> = Default::default();
     // One dictation is processed at a time, in order.
@@ -320,8 +324,13 @@ fn run(
                 if let Some((cancel, _)) = watching.lock().unwrap().take() {
                     cancel.store(true, Ordering::SeqCst);
                 }
-                match recorder.start(level_tx.clone()) {
-                    Ok(()) => overlay(&emit, "recording", None),
+                let wanted = deps.settings.lock().unwrap().mic.clone();
+                notice = None;
+                match recorder.start(level_tx.clone(), wanted.as_deref()) {
+                    Ok(opened) => {
+                        notice = notice_once(&mut warned, &opened);
+                        overlay(&emit, "recording", None)
+                    }
                     Err(e) => overlay(&emit, "error", Some(&format!("{e}"))),
                 }
             }
@@ -332,10 +341,12 @@ fn run(
             Action::Stop => {
                 let (samples, channels, rate) = recorder.stop();
                 let released = Instant::now();
+                let notice = notice.take();
                 let mine = starts.load(Ordering::SeqCst);
                 let (deps, emit, warm, watching, pipeline, starts) =
                     (deps.clone(), emit.clone(), warm.clone(), watching.clone(), pipeline.clone(), starts.clone());
                 rt.spawn(async move {
+                    // ponytail: notice lost if that dictation ends with another message; the Settings row still shows "(not connected)"
                     let _turn = pipeline.lock().await;
                     let state = if warm.load(Ordering::SeqCst) { "processing" } else { "warming" };
                     overlay(&emit, state, None);
@@ -351,7 +362,10 @@ fn run(
                                     overlay(&emit, "error", Some("Cleanup paused, typing raw text"))
                                 }
                                 Some(why) => overlay(&emit, "error", Some(why.message())),
-                                None => overlay(&emit, "hidden", None),
+                                None => match &notice {
+                                    Some(n) => overlay(&emit, "error", Some(n)),
+                                    None => overlay(&emit, "hidden", None),
+                                },
                             }
                             (at_ms, element_id, text)
                         }
@@ -362,7 +376,12 @@ fn run(
                         Outcome::SecureInput { .. } => {
                             return overlay(&emit, "error", Some("Another app is blocking typing (Secure Input). Text copied."));
                         }
-                        Outcome::Empty => return overlay(&emit, "hidden", None),
+                        Outcome::Empty => {
+                            return match &notice {
+                                Some(n) => overlay(&emit, "error", Some(n)),
+                                None => overlay(&emit, "hidden", None),
+                            };
+                        }
                         Outcome::Quiet => return overlay(&emit, "error", Some(DIDNT_CATCH)),
                         Outcome::Failed { message } => return overlay(&emit, "error", Some(&message)),
                     };
