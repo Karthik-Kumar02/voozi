@@ -1,8 +1,8 @@
-use voozi_core::audio::{rms, to_16k_mono};
+use voozi_core::audio::{downmix, rms, to_16k_mono};
 
 #[test]
 fn stereo_48k_to_16k_mono_length() {
-    let stereo = vec![0.5f32; 48_000 * 2];
+    let stereo = vec![0.25f32; 48_000 * 2];
     let out = to_16k_mono(&stereo, 2, 48_000);
     assert_eq!(out.len(), 16_000);
     assert!(out.iter().all(|s| (s - 0.5).abs() < 1e-6));
@@ -15,8 +15,24 @@ fn mono_16k_passthrough() {
 }
 
 #[test]
-fn channels_averaged() {
-    assert_eq!(to_16k_mono(&[1.0, -1.0, 1.0, -1.0], 2, 16_000), vec![0.0, 0.0]);
+fn three_quiet_channels_gain_about_9_5_db() {
+    let one: Vec<f32> = (0..960).map(|i| (i as f32 * 0.05).sin() * 0.001).collect();
+    let three: Vec<f32> = one.iter().flat_map(|s| [*s, *s, *s]).collect();
+    let gain = 20.0 * (rms(&downmix(&three, 3)) / rms(&one)).log10();
+    assert!((gain - 9.54).abs() < 0.1, "{gain}");
+}
+
+#[test]
+fn one_channel_is_unchanged() {
+    let s: Vec<f32> = (0..100).map(|i| i as f32 / 100.0 - 0.5).collect();
+    assert_eq!(downmix(&s, 1), s);
+}
+
+#[test]
+fn two_loud_channels_clamp() {
+    assert_eq!(downmix(&[0.9, 0.9, -0.8, -0.7, 0.25, 0.25], 2), vec![1.0, -1.0, 0.5]);
+    assert!(downmix(&[1.0; 64], 4).iter().all(|s| *s == 1.0));
+    assert_eq!(downmix(&[0.1, 0.2, 0.3], 2), vec![0.1 + 0.2]); // partial frame dropped
 }
 
 #[test]
