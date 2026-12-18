@@ -2,6 +2,8 @@
 # CI check: fail if ggml (Whisper) was built for the build machine's CPU, since a native build crashes
 # with an illegal instruction on CPUs that lack those instructions (see .cargo/config.toml).
 # Usage: scripts/check-portable-ggml.sh [target-dir]   (default: target)
+# Exit codes: 0 all builds portable; 1 a native (non-portable) build was found; 2 no CMakeCache.txt found,
+# so nothing was checked (scripts/ci-portable-ggml.sh rebuilds and re-checks in that case).
 set -euo pipefail
 shopt -s nullglob
 failed=0
@@ -17,6 +19,6 @@ for f in "${1:-target}"/*/build/whisper-rs-sys-*/out/build/CMakeCache.txt "${1:-
 done
 if [ "$checked" = 0 ]; then
   echo "no whisper-rs-sys CMakeCache.txt found, nothing was checked"
-  exit 1
+  exit 2
 fi
 exit "$failed"

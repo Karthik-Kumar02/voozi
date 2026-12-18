@@ -78,7 +78,7 @@ jobs:
           releaseId: ${{ needs.create-release.outputs.id }}
           args: --bundles dmg
       - shell: bash
-        run: scripts/check-portable-ggml.sh
+        run: scripts/ci-portable-ggml.sh
       # `--bundles dmg` deletes the intermediate .app, so test the helpers inside the DMG that ships.
       - run: |
           mnt=$(mktemp -d)
