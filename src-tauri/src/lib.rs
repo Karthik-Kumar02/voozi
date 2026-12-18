@@ -100,10 +100,21 @@ pub(crate) fn new_engine(data_dir: &Path, engines_dir: &Path, spec: Option<&Mode
 }
 
 pub fn show_main(app: &AppHandle) {
+    #[cfg(target_os = "macos")]
+    let _ = app.set_activation_policy(tauri::ActivationPolicy::Regular);
     if let Some(w) = app.get_webview_window("main") {
         let _ = w.show();
         let _ = w.set_focus();
     }
+}
+
+/// Hide the settings window. On macOS the Dock icon shows only while the settings window is open.
+pub fn hide_main(app: &AppHandle) {
+    if let Some(w) = app.get_webview_window("main") {
+        let _ = w.hide();
+    }
+    #[cfg(target_os = "macos")]
+    let _ = app.set_activation_policy(tauri::ActivationPolicy::Accessory);
 }
 
 fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
@@ -260,7 +271,7 @@ pub fn run() {
             if let WindowEvent::CloseRequested { api, .. } = e {
                 if w.label() == "main" {
                     api.prevent_close();
-                    let _ = w.hide();
+                    hide_main(w.app_handle());
                 }
             }
         })
