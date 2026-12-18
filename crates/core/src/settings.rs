@@ -52,6 +52,9 @@ pub struct Settings {
     pub speed: Option<Speed>,
     #[serde(default)]
     pub builtin_offer_done: bool,
+    /// Input device name; `None` means the system default.
+    #[serde(default)]
+    pub mic: Option<String>,
 }
 
 fn upgrade_engine() -> LocalEngineKind {
@@ -82,6 +85,7 @@ impl Default for Settings {
             local_engine: LocalEngineKind::Bundled,
             speed: None,
             builtin_offer_done: true,
+            mic: None,
         }
     }
 }

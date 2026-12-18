@@ -1,13 +1,13 @@
 //! One dictation: speech to text, cleanup, insertion, then watching the field
 //! to learn from the user's corrections (spec s3, s4).
-use crate::capture::Recorder;
+use crate::capture::{notice_once, MicEvent, Recorder};
 use crate::gesture::{Action, Gesture, Input};
 use crate::hotkey::HotkeyEvent;
 use crate::observe::observe;
 use crate::platform::{PasteOutcome, Platform, insert_into};
 use serde_json::{Value, json};
 use voozi_core::asr::Transcriber;
-use voozi_core::audio::{rms, to_16k_mono};
+use voozi_core::audio::{auto_level, rms, speech_level_db, to_16k_mono};
 use voozi_core::dictionary::Dictionary;
 use voozi_core::history::{History, HistoryItem};
 use voozi_core::learning::{LearnEvent, learn, undo};
@@ -23,6 +23,11 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// Below this RMS the recording is treated as silence (Whisper invents text for silence).
 const SILENCE_RMS: f32 = 0.002;
+
+/// Speech level (dBFS) below which nothing was said, even after auto-leveling.
+const QUIET_DB: f32 = -60.0;
+
+pub const DIDNT_CATCH: &str = "Didn't catch that. Is your mic muted?";
 
 pub const MIC_BLOCKED: &str = if cfg!(target_os = "macos") {
     "Voozi can't hear your microphone. Allow it in System Settings, Privacy & Security, Microphone."
@@ -55,6 +60,8 @@ pub enum Outcome {
     Blocked { text: String },
     SecureInput { text: String },
     Empty,
+    /// Audio arrived but nothing speech-like came out of it.
+    Quiet,
     Failed { message: String },
 }
 
@@ -102,14 +109,19 @@ impl Deps {
 }
 
 /// Speech to inserted text.
-pub async fn process(deps: &Deps, samples_16k: Vec<f32>) -> Outcome {
+pub async fn process(deps: &Deps, mut samples_16k: Vec<f32>) -> Outcome {
     // A real microphone always has some noise; exact zeros mean the OS is
     // withholding audio (permission denied on macOS).
     if !samples_16k.is_empty() && samples_16k.iter().all(|s| *s == 0.0) {
         return Outcome::Failed { message: MIC_BLOCKED.into() };
     }
-    if samples_16k.is_empty() || rms(&samples_16k) < SILENCE_RMS {
+    if samples_16k.is_empty() {
         return Outcome::Empty;
+    }
+    let gain = auto_level(&mut samples_16k);
+    eprintln!("level: speech {:.0} dB after {:.0} dB gain", speech_level_db(&samples_16k), gain);
+    if speech_level_db(&samples_16k) < QUIET_DB || rms(&samples_16k) < SILENCE_RMS {
+        return Outcome::Quiet;
     }
     let settings = deps.settings.lock().unwrap().clone();
     let asr = deps.asr.clone();
@@ -122,7 +134,7 @@ pub async fn process(deps: &Deps, samples_16k: Vec<f32>) -> Outcome {
     };
     let asr_ms = t.elapsed().as_millis();
     if raw.is_empty() {
-        return Outcome::Empty;
+        return Outcome::Quiet;
     }
     let dict = deps.dict.lock().unwrap().clone();
     let t = Instant::now();
@@ -250,11 +262,18 @@ impl Controller {
         warm: Arc<AtomicBool>,
         rt: tokio::runtime::Handle,
     ) {
-        let (level_tx, level_rx) = channel::<f32>();
+        let (level_tx, level_rx) = channel::<MicEvent>();
         let level_emit = emit.clone();
         std::thread::spawn(move || {
-            for level in level_rx {
-                level_emit("overlay-state", json!({ "state": "recording", "level": level }));
+            for ev in level_rx {
+                match ev {
+                    MicEvent::Level(level) => {
+                        level_emit("overlay-state", json!({ "state": "recording", "level": level }))
+                    }
+                    MicEvent::Lost => {
+                        level_emit("overlay-state", json!({ "state": "error", "message": "Mic disconnected" }))
+                    }
+                }
             }
         });
         std::thread::Builder::new()
@@ -270,10 +289,14 @@ fn run(
     emit: Emit,
     warm: Arc<AtomicBool>,
     rt: tokio::runtime::Handle,
-    level_tx: Sender<f32>,
+    level_tx: Sender<MicEvent>,
 ) {
     let mut gesture = Gesture::default();
     let mut recorder = Recorder::default();
+    // The mic last reported missing, so the notice shows once per absence.
+    let mut warned: Option<String> = None;
+    // The missing-mic notice of the recording in progress, shown when it ends.
+    let mut notice: Option<String> = None;
     // The observation of the previous dictation: its cancel flag and Enter line.
     let watching: Arc<Mutex<Option<(Arc<AtomicBool>, Sender<()>)>>> = Default::default();
     // One dictation is processed at a time, in order.
@@ -281,6 +304,7 @@ fn run(
     // Counts recordings started; a dictation that finishes after a newer one began skips observing.
     let starts = Arc::new(std::sync::atomic::AtomicU64::new(0));
     loop {
+        recorder.reopen_if_needed();
         let input = match hotkeys.recv_timeout(Duration::from_millis(100)) {
             Ok(HotkeyEvent::Down) => Input::Down(Instant::now()),
             Ok(HotkeyEvent::Up) => Input::Up(Instant::now()),
@@ -301,8 +325,13 @@ fn run(
                 if let Some((cancel, _)) = watching.lock().unwrap().take() {
                     cancel.store(true, Ordering::SeqCst);
                 }
-                match recorder.start(level_tx.clone()) {
-                    Ok(()) => overlay(&emit, "recording", None),
+                let wanted = deps.settings.lock().unwrap().mic.clone();
+                notice = None;
+                match recorder.start(level_tx.clone(), wanted.as_deref()) {
+                    Ok(opened) => {
+                        notice = notice_once(&mut warned, &opened);
+                        overlay(&emit, "recording", None)
+                    }
                     Err(e) => overlay(&emit, "error", Some(&format!("{e}"))),
                 }
             }
@@ -313,10 +342,12 @@ fn run(
             Action::Stop => {
                 let (samples, channels, rate) = recorder.stop();
                 let released = Instant::now();
+                let notice = notice.take();
                 let mine = starts.load(Ordering::SeqCst);
                 let (deps, emit, warm, watching, pipeline, starts) =
                     (deps.clone(), emit.clone(), warm.clone(), watching.clone(), pipeline.clone(), starts.clone());
                 rt.spawn(async move {
+                    // ponytail: notice lost if that dictation ends with another message; the Settings row still shows "(not connected)"
                     let _turn = pipeline.lock().await;
                     let state = if warm.load(Ordering::SeqCst) { "processing" } else { "warming" };
                     overlay(&emit, state, None);
@@ -332,7 +363,10 @@ fn run(
                                     overlay(&emit, "error", Some("Cleanup paused, typing raw text"))
                                 }
                                 Some(why) => overlay(&emit, "error", Some(why.message())),
-                                None => overlay(&emit, "hidden", None),
+                                None => match &notice {
+                                    Some(n) => overlay(&emit, "error", Some(n)),
+                                    None => overlay(&emit, "hidden", None),
+                                },
                             }
                             (at_ms, element_id, text)
                         }
@@ -343,7 +377,13 @@ fn run(
                         Outcome::SecureInput { .. } => {
                             return overlay(&emit, "error", Some("Another app is blocking typing (Secure Input). Text copied."));
                         }
-                        Outcome::Empty => return overlay(&emit, "hidden", None),
+                        Outcome::Empty => {
+                            return match &notice {
+                                Some(n) => overlay(&emit, "error", Some(n)),
+                                None => overlay(&emit, "hidden", None),
+                            };
+                        }
+                        Outcome::Quiet => return overlay(&emit, "error", Some(DIDNT_CATCH)),
                         Outcome::Failed { message } => return overlay(&emit, "error", Some(&message)),
                     };
                     drop(_turn);
@@ -371,6 +411,7 @@ pub(crate) mod tests {
     use crate::local_engine::{Candidate, LocalEngine, Running};
     use crate::platform::{ClipboardSnapshot, FieldText};
     use async_trait::async_trait;
+    use voozi_core::audio::{SILENT_DB, speech_level_db};
     use voozi_core::providers::{OllamaProvider, Skip};
     use voozi_core::settings::{Language, LocalEngineKind};
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -424,6 +465,68 @@ pub(crate) mod tests {
         }
     }
 
+    struct LevelAsr(Arc<Mutex<f32>>);
+    impl Transcriber for LevelAsr {
+        fn transcribe(&self, s: &[f32], _l: Language) -> anyhow::Result<String> {
+            *self.0.lock().unwrap() = speech_level_db(s);
+            Ok("hello there".into())
+        }
+    }
+
+    /// 2 s at 16 kHz of a 200 Hz sine, 300 ms on / 200 ms off, whose speech level is `level_db`.
+    fn bursts(level_db: f32) -> Vec<f32> {
+        let amp = 10f32.powf(level_db / 20.0) * 2f32.sqrt();
+        (0..32_000)
+            .map(|i| if i % 8_000 < 4_800 { amp * (2.0 * std::f32::consts::PI * 200.0 * i as f32 / 16_000.0).sin() } else { 0.0 })
+            .collect()
+    }
+
+    /// 2 s of LCG white noise scaled to `level_db` RMS.
+    fn hiss(level_db: f32) -> Vec<f32> {
+        let mut x = 1u32;
+        let raw: Vec<f32> = (0..32_000)
+            .map(|_| {
+                x = x.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                x as f32 / u32::MAX as f32 * 2.0 - 1.0
+            })
+            .collect();
+        let k = 10f32.powf(level_db / 20.0) / rms(&raw);
+        raw.iter().map(|s| s * k).collect()
+    }
+
+    #[tokio::test]
+    async fn call_level_speech_is_boosted_before_whisper() {
+        // in-call summed level from the spec's probe
+        let seen = Arc::new(Mutex::new(SILENT_DB));
+        let p = Arc::new(FakePlatform::new(vec![field("", 1)]));
+        let d = Deps { asr: Arc::new(LevelAsr(seen.clone())), ..deps(p, "", Arc::new(Echo)) };
+        assert!(matches!(process(&d, bursts(-53.0)).await, Outcome::Inserted { .. }));
+        assert!(*seen.lock().unwrap() > -24.0);
+    }
+
+    #[tokio::test]
+    async fn empty_whisper_result_is_quiet() {
+        let d = deps(Arc::new(FakePlatform::new(vec![field("", 1)])), "", Arc::new(Echo));
+        assert_eq!(process(&d, speech()).await, Outcome::Quiet);
+    }
+
+    #[tokio::test]
+    async fn steady_quiet_noise_is_quiet() {
+        let d = deps(Arc::new(FakePlatform::new(vec![field("", 1)])), "invented words", Arc::new(Echo));
+        assert_eq!(process(&d, hiss(-70.0)).await, Outcome::Quiet);
+    }
+
+    #[tokio::test]
+    async fn noise_with_a_click_is_quiet() {
+        let mut s = hiss(-70.0);
+        let amp = 10f32.powf(-40.0 / 20.0) * 2f32.sqrt();
+        for (i, x) in s[16_000..16_320].iter_mut().enumerate() {
+            *x = amp * (2.0 * std::f32::consts::PI * 1_000.0 * i as f32 / 16_000.0).sin();
+        }
+        let d = deps(Arc::new(FakePlatform::new(vec![field("", 1)])), "invented words", Arc::new(Echo));
+        assert_eq!(process(&d, s).await, Outcome::Quiet);
+    }
+
     /// Loud enough to pass the silence gate.
     fn speech() -> Vec<f32> {
         (0..16_000).map(|i| ((i as f32) * 0.05).sin() * 0.3).collect()
@@ -467,7 +570,7 @@ pub(crate) mod tests {
             other => panic!("expected Failed, got {other:?}"),
         }
         // Quiet but real input is still just silence.
-        assert_eq!(process(&d, vec![0.0001; 16_000]).await, Outcome::Empty);
+        assert_eq!(process(&d, vec![0.0001; 16_000]).await, Outcome::Quiet);
     }
 
     #[tokio::test]

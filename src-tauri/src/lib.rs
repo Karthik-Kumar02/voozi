@@ -291,6 +291,7 @@ pub fn run() {
             commands::request_accessibility,
             commands::accessibility_status,
             commands::request_microphone,
+            commands::list_mics,
             commands::open_settings_pane,
             commands::hotkey_health,
             commands::models_status,
