@@ -1,42 +1,20 @@
 use voozi_core::asr::WHISPER_MODELS;
-use voozi_core::models::{CATALOG, EngineKind, MIRROR_BASE, Os, DEFAULT_SPEED, best_offered, mirror_url, pick};
+use voozi_core::models::{CATALOG, EngineKind, MIRROR_BASE, DEFAULT_SPEED, best_offered, mirror_url, pick};
 use voozi_core::settings::Speed;
 
 #[test]
 fn fast_is_default_and_ram_gates_best() {
     assert_eq!(DEFAULT_SPEED, Speed::Fast);
-    assert!(!best_offered(8, true));
-    assert!(!best_offered(15, true));
-    assert!(best_offered(16, true));
-    assert!(!best_offered(32, false));
+    assert!(!best_offered(8));
+    assert!(!best_offered(15));
+    assert!(best_offered(16));
 }
 
 #[test]
-fn mac_14_gets_mlx() {
-    assert_eq!(pick(Os::Mac, (14, 0), Speed::Best).unwrap().engine, EngineKind::Mlx);
-    assert_eq!(pick(Os::Mac, (15, 2), Speed::Fast).unwrap().engine, EngineKind::Mlx);
-}
-
-#[test]
-fn mac_13_3_gets_llama() {
-    assert_eq!(pick(Os::Mac, (13, 3), Speed::Best).unwrap().engine, EngineKind::Llama);
-    assert_eq!(pick(Os::Mac, (13, 6), Speed::Fast).unwrap().engine, EngineKind::Llama);
-}
-
-#[test]
-fn mac_below_13_3_has_no_bundled_engine() {
-    assert!(pick(Os::Mac, (13, 2), Speed::Fast).is_none());
-    assert!(pick(Os::Mac, (12, 7), Speed::Fast).is_none());
-    assert!(pick(Os::Mac, (11, 0), Speed::Best).is_none());
-}
-
-#[test]
-fn windows_gets_llama() {
-    for speed in [Speed::Best, Speed::Fast] {
-        let spec = pick(Os::Windows, (0, 0), speed).unwrap();
-        assert_eq!(spec.engine, EngineKind::Llama);
-        assert_eq!(spec.speed, speed);
-    }
+fn pick_is_mlx_for_each_speed() {
+    assert_eq!(pick(Speed::Fast).id, "mlx-gemma4-e2b");
+    assert_eq!(pick(Speed::Best).id, "mlx-gemma4-e4b-5bit");
+    assert!(CATALOG.iter().all(|s| s.engine == EngineKind::Mlx));
 }
 
 #[test]

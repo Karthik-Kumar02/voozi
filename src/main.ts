@@ -91,10 +91,6 @@ let oomOffered = false; // "Switch to Fastest?" shows once per app session.
 async function renderEngine(box: HTMLElement, s: Settings, status: HTMLElement | null, rerender: () => void) {
   const m = await invoke<ModelsStatus>("models_status");
   if (!box.isConnected) return;
-  if (!m.engine_offered) {
-    box.innerHTML = `<div class="eline"><p class="status">The built-in engine needs macOS 13.3 or later. Choose Ollama (advanced) or a cloud engine.</p></div>`;
-    return;
-  }
   const best = s.speed === "best" && m.best_offered;
   box.innerHTML = `
     <label class="r"><span>Speed${m.best_offered ? "" : "<small>Best quality needs 16 GB of memory or more</small>"}</span>
@@ -184,7 +180,7 @@ async function offerBuiltin() {
   };
   if (await switched()) return;
   const m = await invoke<ModelsStatus>("models_status");
-  if (!m.engine_offered || m.engine_ready) return; // Ready but would not start: stay on Ollama.
+  if (m.engine_ready) return; // Ready but would not start: stay on Ollama.
   banner.innerHTML = `
     <div class="card banner">
       <p>New built-in engine: 2x faster, uses less memory, no Ollama needed.</p>

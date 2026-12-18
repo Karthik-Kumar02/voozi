@@ -14,8 +14,7 @@ use commands::AppState;
 use dictation::{Controller, Deps, Emit};
 use engine::{LazyAsr, SwitchProvider};
 use local_engine::LocalEngine;
-use voozi_core::model_store::model_dir;
-use voozi_core::models::{CATALOG, EngineKind, ModelSpec};
+use voozi_core::models::ModelSpec;
 use voozi_core::pipeline::{unload, warm_up};
 use voozi_core::providers::OllamaProvider;
 use voozi_core::settings::{LocalEngineKind, ProviderKind, Settings};
@@ -63,16 +62,9 @@ fn place_overlay(app: &AppHandle) {
     }
 }
 
-/// The Mac llama-server backup for an MLX model: the GGUF of the same speed, when it is on disk.
-fn gguf_fallback(data_dir: &Path, spec: Option<&ModelSpec>) -> Option<&'static ModelSpec> {
-    let spec = spec.filter(|s| s.engine == EngineKind::Mlx)?;
-    let g = CATALOG.iter().find(|g| g.engine == EngineKind::Llama && g.speed == spec.speed)?;
-    model_dir(&data_dir.join("models"), g).join(g.files[0].name).exists().then_some(g)
-}
-
 /// A (not yet started) bundled engine for `spec`, with this machine's fallback chain.
-pub(crate) fn new_engine(data_dir: &Path, engines_dir: &Path, spec: Option<&ModelSpec>) -> Arc<LocalEngine> {
-    LocalEngine::new(local_engine::chain(data_dir, engines_dir, spec, gguf_fallback(data_dir, spec)))
+pub(crate) fn new_engine(data_dir: &Path, engines_dir: &Path, spec: &ModelSpec) -> Arc<LocalEngine> {
+    LocalEngine::new(local_engine::chain(data_dir, engines_dir, spec))
 }
 
 pub fn show_main(app: &AppHandle) {
@@ -109,7 +101,7 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     // A helper left behind by a force-quit goes first; then the fallback chain for this machine.
     local_engine::kill_stale(&data_dir);
     let engines_dir = app.path().resource_dir()?.join("engines");
-    let spec = machine::chosen_spec(&settings.lock().unwrap(), &engines_dir);
+    let spec = machine::chosen_spec(&settings.lock().unwrap());
     let local = new_engine(&data_dir, &engines_dir, spec);
     let slot = Arc::new(Mutex::new(local.clone()));
     let deps = Arc::new(Deps {

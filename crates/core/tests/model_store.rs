@@ -28,7 +28,7 @@ static FILES: [ModelFile; 2] = [
 
 static SPEC: ModelSpec = ModelSpec {
     id: "test-model",
-    engine: EngineKind::Llama,
+    engine: EngineKind::Mlx,
     speed: Speed::Fast,
     files: &FILES,
     ram_gb: 1.0,

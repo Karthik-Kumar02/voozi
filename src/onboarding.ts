@@ -13,7 +13,6 @@ type Progress = { kind: "all" | "model" | "whisper"; done: number; total: number
 export type ModelsStatus = {
   speech_ready: boolean;
   engine_ready: boolean;
-  engine_offered: boolean;
   best_offered: boolean;
   bytes_needed: number;
   free_bytes: number;
@@ -216,7 +215,6 @@ const download: Step = async (card, next) => {
   if (s.provider !== "local" || s.local_engine !== "bundled") return whisper(card, next);
   card.innerHTML = `<h2>Download</h2><p>Checking for models...</p>`;
   const m = await invoke<ModelsStatus>("models_status");
-  if (!m.engine_offered) return advanced(card, next);
   if (!m.bytes_needed) {
     // The engine started before this check copied a cached model in, so it may be on a backup.
     if ((await invoke<{ state: string }>("engine_status")).state !== "builtin") invoke("retry_engine");

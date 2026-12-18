@@ -1,5 +1,5 @@
 //! Cleanup model catalog (spec section 2): every file pinned to a Hugging Face commit with
-//! its size and sha256, plus the pick by OS and macOS version and whether RAM allows Best.
+//! its size and sha256, plus the pick by speed and whether RAM allows Best.
 use crate::settings::Speed;
 
 /// Voozi's own copies of every catalog file, used when the primary URL fails.
@@ -8,13 +8,6 @@ pub const MIRROR_BASE: &str = "https://huggingface.co/Karthik-Kumar02/voozi-mode
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EngineKind {
     Mlx,
-    Llama,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Os {
-    Mac,
-    Windows,
 }
 
 #[derive(Debug)]
@@ -157,23 +150,6 @@ const E2B_MLX: &[ModelFile] = &[
     ),
 ];
 
-// google/gemma-4-E4B-it-qat-q4_0-gguf at 4b4a2c1d584be7264f87aac328a1bc739ce81b6c
-const E4B_GGUF: &[ModelFile] = &[f(
-    "gemma-4-E4B_q4_0-it.gguf",
-    5154941280,
-    "676c35070db6dbe52f93e9c864ee0fba4eddea94b9c875d9cb10daff453fbaee",
-    "https://huggingface.co/google/gemma-4-E4B-it-qat-q4_0-gguf/resolve/4b4a2c1d584be7264f87aac328a1bc739ce81b6c/gemma-4-E4B_q4_0-it.gguf",
-)];
-
-// google/gemma-4-E2B-it-qat-q4_0-gguf at 675cff42a74c774d6cb76f76d8eacb49b48c9b93
-const E2B_GGUF: &[ModelFile] = &[f(
-    "gemma-4-E2B_q4_0-it.gguf",
-    3349516256,
-    "fa401b55b07ee70a54c6dae3903c783a6e65064312529ea57175cb5f8dec6634",
-    "https://huggingface.co/google/gemma-4-E2B-it-qat-q4_0-gguf/resolve/675cff42a74c774d6cb76f76d8eacb49b48c9b93/gemma-4-E2B_q4_0-it.gguf",
-)];
-
-// GGUF ram_gb: llama-server b11819 RSS on an M5 Mac (Metal) with `-c 8192 -np 1`, measured in Task 8.
 // The E2B MLX build is 4-bit: 5-bit (9/15) and 6-bit (7/15) also failed the punctuation
 // gate, so Task 10 adds the deterministic punctuation fix (spec risk Q1).
 pub static CATALOG: &[ModelSpec] = &[
@@ -191,41 +167,19 @@ pub static CATALOG: &[ModelSpec] = &[
         files: E2B_MLX,
         ram_gb: 2.9,
     },
-    ModelSpec {
-        id: "gguf-gemma4-e4b-qat",
-        engine: EngineKind::Llama,
-        speed: Speed::Best,
-        files: E4B_GGUF,
-        ram_gb: 5.2,
-    },
-    ModelSpec {
-        id: "gguf-gemma4-e2b-qat",
-        engine: EngineKind::Llama,
-        speed: Speed::Fast,
-        files: E2B_GGUF,
-        ram_gb: 3.4,
-    },
 ];
 
 /// Every machine starts on the fast model (user decision, 2026-10-22); Best is opt-in.
 pub const DEFAULT_SPEED: Speed = Speed::Fast;
 
-/// Best is offered only with 16 GB of RAM or more and a usable GPU.
-pub fn best_offered(ram_gb: u64, has_gpu: bool) -> bool {
-    ram_gb >= 16 && has_gpu
+/// Best is offered only with 16 GB of RAM or more (every Apple Silicon Mac has a GPU).
+pub fn best_offered(ram_gb: u64) -> bool {
+    ram_gb >= 16
 }
 
-/// MLX needs macOS 14 or later. The official Mac llama-server needs 13.3 or later, so macOS 11.0
-/// to 13.2 gets `None`: no bundled engine, only Ollama or the raw transcript (user decision,
-/// 2026-10-22). Windows uses llama-server with the GGUF files. `macos` is (major, minor).
-pub fn pick(os: Os, macos: (u32, u32), speed: Speed) -> Option<&'static ModelSpec> {
-    let engine = match os {
-        Os::Windows => EngineKind::Llama,
-        Os::Mac if macos >= (14, 0) => EngineKind::Mlx,
-        Os::Mac if macos >= (13, 3) => EngineKind::Llama,
-        Os::Mac => return None,
-    };
-    CATALOG.iter().find(|s| s.engine == engine && s.speed == speed)
+/// The catalog entry for a speed. MLX needs macOS 14, which the bundle config enforces.
+pub fn pick(speed: Speed) -> &'static ModelSpec {
+    CATALOG.iter().find(|s| s.speed == speed).expect("catalog has every speed")
 }
 
 pub fn mirror_url(spec: &ModelSpec, f: &ModelFile) -> String {
