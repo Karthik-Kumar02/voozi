@@ -304,6 +304,7 @@ fn run(
     // Counts recordings started; a dictation that finishes after a newer one began skips observing.
     let starts = Arc::new(std::sync::atomic::AtomicU64::new(0));
     loop {
+        recorder.reopen_if_needed();
         let input = match hotkeys.recv_timeout(Duration::from_millis(100)) {
             Ok(HotkeyEvent::Down) => Input::Down(Instant::now()),
             Ok(HotkeyEvent::Up) => Input::Up(Instant::now()),

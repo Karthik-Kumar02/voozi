@@ -17,10 +17,58 @@ pub enum MicEvent {
     Lost,
 }
 
-/// True when the device is gone. `DeviceChanged` means cpal rerouted the
-/// default stream and it keeps running, so it is not a loss.
-pub(crate) fn is_lost(kind: cpal::ErrorKind) -> bool {
-    matches!(kind, cpal::ErrorKind::DeviceNotAvailable | cpal::ErrorKind::StreamInvalidated)
+/// What a stream error asks of the recorder.
+#[derive(Debug, PartialEq)]
+pub(crate) enum Reaction {
+    /// The device is gone.
+    Lost,
+    /// The stream must be rebuilt: macOS reports `StreamInvalidated` when the
+    /// device changes sample rate (AirPods do when their mic turns on), and the
+    /// device is still there.
+    Reopen,
+    /// `DeviceChanged` means cpal rerouted the default stream and it keeps running.
+    Ignore,
+}
+
+pub(crate) fn react(kind: cpal::ErrorKind) -> Reaction {
+    match kind {
+        cpal::ErrorKind::DeviceNotAvailable => Reaction::Lost,
+        cpal::ErrorKind::StreamInvalidated => Reaction::Reopen,
+        _ => Reaction::Ignore,
+    }
+}
+
+/// A stream that keeps invalidating itself is a broken device: give up after this many reopens.
+const MAX_REOPENS: u8 = 5;
+
+#[derive(Debug, PartialEq)]
+pub(crate) enum Step {
+    Idle,
+    Reopen,
+    GiveUp,
+}
+
+/// What to do about the "rebuild me" flag; clears it.
+pub(crate) fn next_step(flag: &AtomicBool, reopens: &mut u8) -> Step {
+    if !flag.swap(false, Ordering::Relaxed) {
+        return Step::Idle;
+    }
+    if *reopens >= MAX_REOPENS {
+        return Step::GiveUp;
+    }
+    *reopens += 1;
+    Step::Reopen
+}
+
+/// Everything recorded so far as one 16 kHz mono run: the earlier streams
+/// (already converted) followed by the current one, whatever its rate. With no
+/// earlier stream the current one passes through untouched.
+pub(crate) fn join_segments(mut earlier: Vec<f32>, current: Vec<f32>, channels: u16, rate: u32) -> (Vec<f32>, u16, u32) {
+    if earlier.is_empty() {
+        return (current, channels, rate);
+    }
+    earlier.extend(voozi_core::audio::to_16k_mono(&current, channels, rate));
+    (earlier, 1, 16_000)
 }
 
 /// Level of one interleaved chunk, measured on the summed mono signal like the
@@ -89,11 +137,28 @@ pub struct Recorder {
     buf: Arc<Mutex<Vec<f32>>>,
     channels: u16,
     rate: u32,
+    /// Audio from streams that were replaced mid-recording, as 16 kHz mono.
+    earlier: Vec<f32>,
+    /// Set by the stream error callback when the stream must be rebuilt.
+    invalid: Arc<AtomicBool>,
+    reopens: u8,
+    events: Option<Sender<MicEvent>>,
+    wanted: Option<String>,
 }
 
 impl Default for Recorder {
     fn default() -> Self {
-        Recorder { stream: None, buf: Default::default(), channels: 1, rate: 16_000 }
+        Recorder {
+            stream: None,
+            buf: Default::default(),
+            channels: 1,
+            rate: 16_000,
+            earlier: Vec::new(),
+            invalid: Default::default(),
+            reopens: 0,
+            events: None,
+            wanted: None,
+        }
     }
 }
 
@@ -103,6 +168,47 @@ impl Recorder {
     /// `Lost` once if the device disappears (what was captured stays in the buffer).
     pub fn start(&mut self, events: Sender<MicEvent>, wanted: Option<&str>) -> anyhow::Result<Opened> {
         self.stream = None;
+        self.buf.lock().unwrap().clear();
+        self.earlier.clear();
+        self.invalid.store(false, Ordering::Relaxed);
+        self.reopens = 0;
+        self.events = Some(events);
+        self.wanted = wanted.map(str::to_string);
+        self.open()
+    }
+
+    /// Rebuild the stream when the device changed its sample rate mid-recording:
+    /// what was captured is kept and recording goes on. Call often (every tick).
+    pub fn reopen_if_needed(&mut self) {
+        if self.stream.is_none() {
+            return;
+        }
+        match next_step(&self.invalid, &mut self.reopens) {
+            Step::Idle => {}
+            Step::Reopen => {
+                let old = std::mem::take(&mut *self.buf.lock().unwrap());
+                self.earlier.extend(voozi_core::audio::to_16k_mono(&old, self.channels, self.rate));
+                self.stream = None;
+                if let Err(e) = self.open() {
+                    eprintln!("microphone reopen failed: {e}");
+                    self.lost();
+                }
+            }
+            Step::GiveUp => self.lost(),
+        }
+    }
+
+    fn lost(&mut self) {
+        self.stream = None;
+        if let Some(tx) = &self.events {
+            let _ = tx.send(MicEvent::Lost);
+        }
+    }
+
+    fn open(&mut self) -> anyhow::Result<Opened> {
+        let events = self.events.clone().context("recorder not started")?;
+        let wanted = self.wanted.clone();
+        let wanted = wanted.as_deref();
         let host = cpal::default_host();
         let mut missing = None;
         let device = match wanted {
@@ -127,7 +233,6 @@ impl Recorder {
         let supported = device.default_input_config().context("microphone unavailable")?;
         self.channels = supported.channels();
         self.rate = supported.sample_rate();
-        self.buf.lock().unwrap().clear();
         let buf = self.buf.clone();
         let channels = self.channels;
         let level_tx = events.clone();
@@ -145,10 +250,17 @@ impl Recorder {
         };
         // Runs on a cpal thread: no lock, and an unbounded send never blocks.
         let lost_sent = AtomicBool::new(false);
+        let invalid = self.invalid.clone();
         let err = move |e: cpal::Error| {
             eprintln!("microphone stream error: {e}");
-            if is_lost(e.kind()) && !lost_sent.swap(true, Ordering::Relaxed) {
-                let _ = events.send(MicEvent::Lost);
+            match react(e.kind()) {
+                Reaction::Lost => {
+                    if !lost_sent.swap(true, Ordering::Relaxed) {
+                        let _ = events.send(MicEvent::Lost);
+                    }
+                }
+                Reaction::Reopen => invalid.store(true, Ordering::Relaxed),
+                Reaction::Ignore => {}
             }
         };
         let config = supported.config();
@@ -179,7 +291,8 @@ impl Recorder {
     /// Stop and return (samples, channels, rate).
     pub fn stop(&mut self) -> (Vec<f32>, u16, u32) {
         self.stream = None;
-        (std::mem::take(&mut *self.buf.lock().unwrap()), self.channels, self.rate)
+        let current = std::mem::take(&mut *self.buf.lock().unwrap());
+        join_segments(std::mem::take(&mut self.earlier), current, self.channels, self.rate)
     }
 }
 
@@ -196,10 +309,42 @@ mod tests {
 
     #[test]
     fn only_a_gone_device_counts_as_lost() {
-        assert!(is_lost(cpal::ErrorKind::DeviceNotAvailable));
-        assert!(is_lost(cpal::ErrorKind::StreamInvalidated));
-        assert!(!is_lost(cpal::ErrorKind::DeviceChanged));
-        assert!(!is_lost(cpal::ErrorKind::DeviceBusy));
+        assert_eq!(react(cpal::ErrorKind::DeviceNotAvailable), Reaction::Lost);
+        assert_eq!(react(cpal::ErrorKind::DeviceChanged), Reaction::Ignore);
+        assert_eq!(react(cpal::ErrorKind::DeviceBusy), Reaction::Ignore);
+    }
+
+    #[test]
+    fn a_sample_rate_change_reopens_instead_of_reporting_a_disconnect() {
+        assert_eq!(react(cpal::ErrorKind::StreamInvalidated), Reaction::Reopen);
+    }
+
+    #[test]
+    fn reopens_are_capped_and_the_flag_is_cleared() {
+        let flag = AtomicBool::new(false);
+        let mut n = 0;
+        assert_eq!(next_step(&flag, &mut n), Step::Idle);
+        for _ in 0..MAX_REOPENS {
+            flag.store(true, Ordering::Relaxed);
+            assert_eq!(next_step(&flag, &mut n), Step::Reopen);
+            assert_eq!(next_step(&flag, &mut n), Step::Idle);
+        }
+        flag.store(true, Ordering::Relaxed);
+        assert_eq!(next_step(&flag, &mut n), Step::GiveUp);
+    }
+
+    #[test]
+    fn audio_from_before_a_rate_change_is_kept_and_joined() {
+        // One second at 16 kHz mono before the change, 0.5 s at 48 kHz stereo after.
+        let before = vec![0.1f32; 16_000];
+        let after = vec![0.2f32; 48_000]; // 24000 frames x 2 ch = 0.5 s
+        let (joined, ch, rate) = join_segments(before.clone(), after, 2, 48_000);
+        assert_eq!((ch, rate), (1, 16_000));
+        assert_eq!(joined.len(), 16_000 + 8_000);
+        assert_eq!(&joined[..16_000], &before[..]);
+        // No earlier stream: the current one is untouched.
+        let (same, ch, rate) = join_segments(Vec::new(), vec![0.3; 10], 2, 48_000);
+        assert_eq!((same.len(), ch, rate), (10, 2, 48_000));
     }
 
     fn names(v: &[&str]) -> Vec<String> {
