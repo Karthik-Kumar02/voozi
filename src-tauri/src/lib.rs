@@ -261,6 +261,7 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    #[allow(unused_mut)] // only the macOS policy call below needs mut
     let mut app = tauri::Builder::default()
         // Launching Voozi again brings up the running copy instead of starting a second one.
         .plugin(tauri_plugin_single_instance::init(|app, _, _| show_main(app)))
