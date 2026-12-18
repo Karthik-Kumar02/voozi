@@ -289,9 +289,15 @@ fn move_waits_while_old_app_runs() {
 }
 
 #[test]
-fn old_windows_hotkey_loads_as_fn() {
-    let s: Settings = serde_json::from_str(r#"{"version":1,"language":"auto","provider":"local","hotkey":"Ctrl+Win","learn_from_corrections":true,"keep_history":true,"whisper_model":"ggml-large-v3-turbo-q8_0.bin"}"#).unwrap();
-    assert_eq!(s.effective_hotkey(), "Fn");
-    let s: Settings = serde_json::from_str(r#"{"version":1,"language":"auto","provider":"local","hotkey":"RightAlt","learn_from_corrections":true,"keep_history":true,"whisper_model":"ggml-large-v3-turbo-q8_0.bin"}"#).unwrap();
-    assert_eq!(s.effective_hotkey(), "RightAlt");
+fn old_windows_hotkey_loads_as_fn_and_saves_as_fn() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("settings.json");
+    let json = |k: &str| format!(r#"{{"version":1,"language":"auto","provider":"local","hotkey":"{k}","learn_from_corrections":true,"keep_history":true,"whisper_model":"ggml-large-v3-turbo-q8_0.bin"}}"#);
+    std::fs::write(&path, json("Ctrl+Win")).unwrap();
+    let s: Settings = store::load(&path).unwrap();
+    assert_eq!(s.hotkey, "Fn");
+    store::save(&path, &s).unwrap();
+    assert!(std::fs::read_to_string(&path).unwrap().contains(r#""hotkey": "Fn""#));
+    std::fs::write(&path, json("RightAlt")).unwrap();
+    assert_eq!(store::load::<Settings>(&path).unwrap().hotkey, "RightAlt");
 }

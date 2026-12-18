@@ -249,7 +249,7 @@ pub fn globe_key_conflict(usage: Option<&str>) -> bool {
 /// True when the dictation key is Fn and macOS also acts on the Globe key.
 #[tauri::command]
 pub fn globe_key_warning(state: State<AppState>) -> bool {
-    if !cfg!(target_os = "macos") || state.deps.settings.lock().unwrap().effective_hotkey() != "Fn" {
+    if !cfg!(target_os = "macos") || state.deps.settings.lock().unwrap().hotkey != "Fn" {
         return false;
     }
     let out = std::process::Command::new("defaults").args(["read", "com.apple.HIToolbox", "AppleFnUsageType"]).output();
@@ -605,7 +605,7 @@ pub async fn hotkey_health(state: State<'_, AppState>, ms: u64) -> CmdResult<boo
     {
         let mut hk = state.hotkey.lock().unwrap();
         if hk.is_none() {
-            let key = state.deps.settings.lock().unwrap().effective_hotkey().to_string();
+            let key = state.deps.settings.lock().unwrap().hotkey.clone();
             *hk = crate::hotkey::spawn(key, state.hotkey_tx.clone()).ok();
         }
     }

@@ -141,7 +141,7 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     let last_hotkey_ms = Arc::new(AtomicI64::new(0));
     let seen = last_hotkey_ms.clone();
     std::thread::spawn(move || commands::forward_hotkeys(raw_rx, ctl_tx, &seen));
-    let key = settings.lock().unwrap().effective_hotkey().to_string();
+    let key = settings.lock().unwrap().hotkey.clone();
     let hotkey = hotkey::spawn(key, raw_tx.clone())
         .map_err(|e| eprintln!("hotkey listener not started: {e:#}"))
         .ok();

@@ -40,6 +40,7 @@ pub struct Settings {
     pub version: u32,
     pub language: Language,
     pub provider: ProviderKind,
+    #[serde(deserialize_with = "known_hotkey")]
     pub hotkey: String,
     pub learn_from_corrections: bool,
     pub keep_history: bool,
@@ -61,6 +62,12 @@ fn upgrade_engine() -> LocalEngineKind {
     LocalEngineKind::Ollama
 }
 
+/// A hotkey this build offers, else `Fn` (a leftover from the Windows build).
+fn known_hotkey<'de, D: serde::Deserializer<'de>>(d: D) -> Result<String, D::Error> {
+    let k = String::deserialize(d)?;
+    Ok(if HOTKEYS.contains(&k.as_str()) { k } else { default_hotkey().to_string() })
+}
+
 pub fn default_hotkey() -> &'static str {
     "Fn"
 }
@@ -69,11 +76,6 @@ pub fn default_hotkey() -> &'static str {
 pub const HOTKEYS: [&str; 5] = ["Fn", "RightAlt", "RightCmd", "RightCtrl", "F13"];
 
 impl Settings {
-    /// The saved hotkey, or `Fn` when it is not one macOS offers (a leftover from the Windows build).
-    pub fn effective_hotkey(&self) -> &str {
-        if HOTKEYS.contains(&self.hotkey.as_str()) { &self.hotkey } else { default_hotkey() }
-    }
-
     /// Local served by the bundled engine (new installs), not by Ollama (0.1.5 upgraders).
     pub fn bundled(&self) -> bool {
         self.provider == ProviderKind::Local && self.local_engine == LocalEngineKind::Bundled
