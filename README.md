@@ -9,13 +9,12 @@ Voozi was called Shabdly before 1.0.0. Opening Voozi moves your Shabdly settings
 <p align="center"><strong>Words that learn you.</strong></p>
 
 <p align="center">
-  Free, private voice dictation for macOS and Windows.<br>
+  Free, private voice dictation for Mac.<br>
   Speak English, Hindi, or Hinglish. Clean text appears in any app.
 </p>
 
 <p align="center">
   <a href="https://github.com/Karthik-Kumar02/voozi/releases/latest"><img src="https://img.shields.io/badge/Download-macOS%20(Apple%20Silicon)-1f1d1a?style=for-the-badge&logo=apple" alt="Download for macOS"></a>
-  <a href="https://github.com/Karthik-Kumar02/voozi/releases/latest"><img src="https://img.shields.io/badge/Download-Windows-1f1d1a?style=for-the-badge&logo=windows" alt="Download for Windows"></a>
 </p>
 
 <p align="center">
@@ -27,7 +26,7 @@ Voozi was called Shabdly before 1.0.0. Opening Voozi moves your Shabdly settings
 
 ## How it works
 
-1. **Hold your dictation key** (Fn on Mac, Ctrl+Win on Windows) and talk.
+1. **Hold your dictation key** (Fn) and talk.
 2. **Let go.** Voozi turns your speech into clean, punctuated text and types it where your cursor is: email, chat, docs, anywhere.
 3. **Fix a word once.** Voozi notices your correction and gets it right next time.
 
@@ -56,12 +55,12 @@ Everything runs on your own computer by default. No account, no subscription, no
 - Hold to talk, or double-tap the key to keep recording hands-free until you tap again. Esc cancels.
 - A small pill at the bottom of the screen shows your mic level. It never takes focus from the app you are typing in.
 - Password fields are never typed into. The text is copied instead, so you can paste it yourself.
-- Your clipboard is put back after every dictation. On Mac that includes images, files, and formatted text; on Windows, text and images.
+- Your clipboard is put back after every dictation, including images, files, and formatted text.
 - History keeps your last 100 dictations (text only) so you can copy, re-insert, or fix a word later.
 
 ## Install
 
-### Mac (Apple Silicon: M1 or newer)
+### Mac (Apple Silicon: M1 or newer, macOS 14 or later)
 
 1. Download the `.dmg` from the [latest release](https://github.com/Karthik-Kumar02/voozi/releases/latest).
 2. Open **Terminal** and run this, so macOS lets you open it. (Voozi is not yet signed with a paid Apple certificate, so macOS blocks it otherwise.) Run it again after each new download.
@@ -71,22 +70,10 @@ Everything runs on your own computer by default. No account, no subscription, no
    ```
 
 3. Open the `.dmg` and drag **Voozi** into **Applications**.
-4. Open Voozi. macOS does not ask for these permissions, so turn them on yourself: in **System Settings, Privacy & Security**, switch Voozi on under both **Device Control** and **Data Access**. Without them it cannot paste your words. (On older macOS versions, the switch is under **Accessibility**.)
+4. Open Voozi. macOS does not ask for these permissions, so turn them on yourself: in **System Settings, Privacy & Security**, switch Voozi on under both **Device Control** and **Data Access**. Without them it cannot paste your words.
 5. Follow the setup in Voozi. One click downloads the speech and cleanup models (about 4 GB, one time).
 
-On macOS 13.2 or earlier the built-in cleanup engine cannot run: install [Ollama](https://ollama.com/download), or choose a cloud engine.
-
 Updating from 0.1.3 or earlier: macOS forgets these permissions once. If pasting stops, remove Voozi from **Device Control** and **Data Access** with the minus button, then add it again. Later updates keep them.
-
-On an Intel Mac, [build from source](#build-from-source).
-
-### Windows 10 or 11
-
-1. Download the `-setup.exe` from the [latest release](https://github.com/Karthik-Kumar02/voozi/releases/latest) and run it.
-2. If Windows SmartScreen appears, click **More info**, then **Run anyway**. (Voozi is not yet signed with a paid certificate.)
-3. Open Voozi and follow the setup. One click downloads the speech and cleanup models (about 4 GB, one time).
-
-Windows support is new and has been tested by the automated build, not yet by hand on many machines. Please [report anything odd](https://github.com/Karthik-Kumar02/voozi/issues).
 
 ## First run
 
@@ -94,7 +81,7 @@ Voozi walks you through setup in a few minutes:
 
 1. **Welcome.** What Voozi does, and that it stays on your computer.
 2. **Microphone.** Allow access. Voozi listens only while you hold your key.
-3. **Typing into other apps** (Mac only). Turn Voozi on under **Accessibility** (so it can type) and **Input Monitoring** (so it can see your key).
+3. **Typing into other apps.** Turn Voozi on under **Accessibility** (so it can type) and **Input Monitoring** (so it can see your key).
 4. **Download.** One click downloads the speech model and the built-in cleanup model (about 4 GB, one time). The download resumes if your connection drops. Models you already have in your Hugging Face cache are reused. Prefer Ollama, Gemini, or Claude Haiku? Choose **Advanced**.
 5. **Try it.** Pick your key and language, then hold the key and say hello.
 
@@ -114,7 +101,7 @@ Recordings shorter than 0.3 seconds are ignored, and recording stops on its own 
 
 | Engine | Cost | Privacy | Notes |
 | --- | --- | --- | --- |
-| Local (built in) | Free | Never leaves your computer | Default. About 3 GB of disk. **Fastest** on every computer; **Best** (more accurate, a little slower) in Settings with 16 GB of memory or more. Needs macOS 13.3 or later, or Windows 10 or 11. |
+| Local (built in) | Free | Never leaves your computer | Default. About 3 GB of disk. **Fastest** on every computer; **Best** (more accurate, a little slower) in Settings with 16 GB of memory or more. Mac only: needs Apple Silicon and macOS 14 or later. |
 | Ollama (advanced) | Free | Never leaves your computer | Uses Ollama's `gemma4:e4b` (about 10 GB). For older Macs, or if you already use Ollama. |
 | Gemini free tier | Free | Transcript and dictionary words sent to Google | Can be slow or skip cleanup when busy. |
 | Gemini paid | Pay per use | Same as above | Faster and more reliable. |
@@ -125,7 +112,7 @@ Recordings shorter than 0.3 seconds are ignored, and recording stops on its own 
 - With the default engine, nothing you say or type leaves your computer.
 - Audio is never saved. History keeps text only, and you can clear it or turn it off in Settings.
 - Cloud engines receive only your transcript and your dictionary words. Never screenshots, never what is on your screen, never app names. Your saved shortcuts (like your address) are expanded on your computer after cleanup, so they are never sent.
-- API keys are stored in your system's secure keychain (Keychain on Mac, Credential Manager on Windows), never in files or logs.
+- API keys are stored in your system's secure keychain (Keychain on Mac), never in files or logs.
 - Your dictionary, history, and settings live in your user folder as plain JSON files you can read, back up, or delete.
 
 ## Troubleshooting
@@ -140,7 +127,7 @@ macOS uses the Fn (Globe) key too. In **System Settings, Keyboard**, set **Press
 On Mac, turn Voozi on under **System Settings, Privacy & Security, Accessibility**. If you were in a password field, that is on purpose: paste it yourself.
 
 **It says "Voozi can't hear your microphone".**
-Allow the microphone under **System Settings, Privacy & Security, Microphone** (Mac) or **Settings, Privacy, Microphone** (Windows).
+Allow the microphone under **System Settings, Privacy & Security, Microphone**.
 
 **It says "Cleanup skipped".**
 The cleanup engine did not answer in time, so Voozi typed your words without cleanup. Open Settings: the line under the cleanup engine says whether the built-in engine is running, with a **Retry** button. With Ollama, check that it is running; with a cloud engine, check that your API key is saved.
@@ -150,13 +137,13 @@ Voozi learns when you fix a word in the same text box right after dictating, the
 
 ## Build from source
 
-You need [Rust](https://rustup.rs), [Node.js](https://nodejs.org) 20 or newer, and [CMake](https://cmake.org). On Windows you also need the Visual Studio C++ build tools (and LLVM, if the build asks for libclang).
+You need an Apple Silicon Mac running macOS 14 or later, with Xcode, [Rust](https://rustup.rs), [Node.js](https://nodejs.org) 20 or newer, and [CMake](https://cmake.org).
 
 ```bash
 git clone https://github.com/Karthik-Kumar02/voozi.git
 cd voozi
 npm install
-scripts/fetch-llama.sh   # Mac: builds the MLX helper, fetches llama-server (Windows: scripts/fetch-llama.ps1)
+scripts/build-engine-mac.sh   # builds the MLX speech helper
 npm run tauri build
 ```
 

@@ -15,7 +15,7 @@ Please never paste API keys or private dictation text into an issue.
 ## Make a change
 
 1. Fork the repo and create a branch.
-2. Set up the tools listed in the README under "Build from source".
+2. Use an Apple Silicon Mac running macOS 14 or later. Set up the tools listed in the README under "Build from source", then run `scripts/build-engine-mac.sh` to build the speech helper.
 3. Run the app with `npm run tauri dev`.
 4. Add a test for your change, then run `cargo test --workspace` and `npm run build`. Both must pass.
 5. Open a pull request that says what changed and why.

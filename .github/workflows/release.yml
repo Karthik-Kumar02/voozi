@@ -1,6 +1,6 @@
 name: Release
 
-# Push a tag like v0.1.0 to build the installers and publish them on a GitHub Release.
+# Push a tag like v0.1.0 to build the DMG and publish it on a GitHub Release.
 on:
   push:
     tags: ["v*"]
@@ -25,15 +25,7 @@ jobs:
 
   build:
     needs: create-release
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: macos-latest
-            bundles: dmg
-          - os: windows-latest
-            bundles: nsis
-    runs-on: ${{ matrix.os }}
+    runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -46,17 +38,8 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci
-      - if: runner.os == 'macOS'
-        run: xcrun metal --version > /dev/null 2>&1 || xcodebuild -downloadComponent MetalToolchain
-      # Keeps the pinned llama.cpp archive (spec risk B3); the scripts still check its sha256.
-      - uses: actions/cache@v4
-        with:
-          path: .cache/llama
-          key: llama-${{ runner.os }}-${{ hashFiles('scripts/fetch-llama.*') }}
-      - if: runner.os == 'macOS'
-        run: scripts/fetch-llama.sh
-      - if: runner.os == 'Windows'
-        run: ./scripts/fetch-llama.ps1
+      - run: xcrun metal --version > /dev/null 2>&1 || xcodebuild -downloadComponent MetalToolchain
+      - run: scripts/build-engine-mac.sh
       # Sign with one fixed self-signed certificate, so macOS keeps Voozi's
       # Accessibility and microphone permissions across updates (ad-hoc builds lose them).
       # Tauri's own APPLE_CERTIFICATE import only accepts Apple-issued names, hence this step.
@@ -67,8 +50,7 @@ jobs:
       #   openssl pkcs12 -export -inkey key.pem -in cert.pem -out voozi.p12
       # and stored as secrets MACOS_CERTIFICATE (base64 of voozi.p12) and MACOS_CERTIFICATE_PASSWORD.
       # Keep voozi.p12: a new certificate resets every user's permissions once.
-      - if: runner.os == 'macOS'
-        env:
+      - env:
           CERTIFICATE: ${{ secrets.MACOS_CERTIFICATE }}
           CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
         run: |
@@ -82,8 +64,7 @@ jobs:
           security list-keychains -d user -s "$KEYCHAIN" $(security list-keychains -d user | tr -d '"')
           rm "$RUNNER_TEMP/cert.p12"
       # Sign the bundled helpers with the same certificate, libraries before executables.
-      - if: runner.os == 'macOS'
-        run: |
+      - run: |
           for kind in 'dynamically linked shared library' 'executable'; do
             find src-tauri/engines/mac -type f | while IFS= read -r f; do
               if file -b "$f" | grep -q "^Mach-O.*$kind"; then codesign --force -s "Voozi Self-Signed" "$f"; fi
@@ -95,16 +76,12 @@ jobs:
           APPLE_SIGNING_IDENTITY: Voozi Self-Signed
         with:
           releaseId: ${{ needs.create-release.outputs.id }}
-          args: --bundles ${{ matrix.bundles }}
+          args: --bundles dmg
       - shell: bash
         run: scripts/check-portable-ggml.sh
       # `--bundles dmg` deletes the intermediate .app, so test the helpers inside the DMG that ships.
-      - if: runner.os == 'macOS'
-        run: |
+      - run: |
           mnt=$(mktemp -d)
           hdiutil attach -readonly -nobrowse -mountpoint "$mnt" target/release/bundle/dmg/*.dmg
           scripts/smoke-engines.sh "$mnt/Voozi.app/Contents/Resources/engines"
           hdiutil detach "$mnt"
-      - if: runner.os == 'Windows'
-        shell: bash
-        run: scripts/smoke-engines.sh target/release/engines
