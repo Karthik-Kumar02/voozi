@@ -35,5 +35,6 @@ jobs:
       - run: |
           npm run tauri build -- --bundles app
           scripts/smoke-engines.sh target/release/bundle/macos/Voozi.app/Contents/Resources/engines
+      - run: scripts/test-check-portable-ggml.sh
       - shell: bash
         run: scripts/ci-portable-ggml.sh
