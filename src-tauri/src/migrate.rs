@@ -8,19 +8,9 @@ use voozi_core::store::{move_old_data_once, Move};
 pub const OLD_ID: &str = "io.github.karthik-kumar02.shabdly";
 pub const OLD_KEYRING_SERVICE: &str = "shabdly";
 
-/// True when a `ps -xo comm=` or `tasklist /FO CSV /NH` listing has the old app's process.
+/// True when a `ps -xo comm=` listing has the old app's process.
 fn lists_old_app(process_list: &str) -> bool {
-    process_list.lines().any(|line| {
-        // tasklist CSV lines start with a quote; ps paths may contain commas.
-        let line = line.trim();
-        let first = if line.starts_with('"') {
-            line.split(',').next().unwrap_or("").trim_matches('"')
-        } else {
-            line
-        };
-        let name = first.rsplit(['/', '\\']).next().unwrap_or("");
-        name.eq_ignore_ascii_case("shabdly") || name.eq_ignore_ascii_case("shabdly.exe")
-    })
+    process_list.lines().any(|line| line.trim().rsplit('/').next().is_some_and(|n| n.eq_ignore_ascii_case("shabdly")))
 }
 
 fn old_app_running() -> bool {
@@ -104,7 +94,6 @@ mod tests {
     #[test]
     fn lists_old_app_ignores_others() {
         assert!(!lists_old_app("/Applications/Voozi.app/Contents/MacOS/voozi\n/x/engines/mac/shabdly-engine\n"));
-        assert!(!lists_old_app("INFO: No tasks are running which match the specified criteria.\r\n"));
         assert!(!lists_old_app(""));
     }
 

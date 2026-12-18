@@ -15,3 +15,5 @@ code=$?
 set -e
 [ "$code" = 2 ] || { echo "voozi-engine exited $code, expected 2" >&2; exit 1; }
 echo "voozi-engine ok"
+[ -n "$(find "$dir/mac" -name '*.metallib' | head -n 1)" ] || { echo "no .metallib under $dir/mac" >&2; exit 1; }
+echo "metallib ok"

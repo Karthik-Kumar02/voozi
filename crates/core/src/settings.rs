@@ -62,7 +62,7 @@ fn upgrade_engine() -> LocalEngineKind {
     LocalEngineKind::Ollama
 }
 
-/// A hotkey this build offers, else `Fn` (a leftover from the Windows build).
+/// A hotkey this build offers, else `Fn`.
 fn known_hotkey<'de, D: serde::Deserializer<'de>>(d: D) -> Result<String, D::Error> {
     let k = String::deserialize(d)?;
     Ok(if HOTKEYS.contains(&k.as_str()) { k } else { default_hotkey().to_string() })

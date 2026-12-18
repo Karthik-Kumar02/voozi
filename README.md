@@ -102,7 +102,7 @@ Recordings shorter than 0.3 seconds are ignored, and recording stops on its own 
 | Engine | Cost | Privacy | Notes |
 | --- | --- | --- | --- |
 | Local (built in) | Free | Never leaves your computer | Default. About 3 GB of disk. **Fastest** on every computer; **Best** (more accurate, a little slower) in Settings with 16 GB of memory or more. Mac only: needs Apple Silicon and macOS 14 or later. |
-| Ollama (advanced) | Free | Never leaves your computer | Uses Ollama's `gemma4:e4b` (about 10 GB). For older Macs, or if you already use Ollama. |
+| Ollama (advanced) | Free | Never leaves your computer | Uses Ollama's `gemma4:e4b` (about 10 GB). For when you already use Ollama. |
 | Gemini free tier | Free | Transcript and dictionary words sent to Google | Can be slow or skip cleanup when busy. |
 | Gemini paid | Pay per use | Same as above | Faster and more reliable. |
 | Claude Haiku | Pay per use | Transcript and dictionary words sent to Anthropic | Fast and accurate. |
@@ -143,7 +143,7 @@ You need an Apple Silicon Mac running macOS 14 or later, with Xcode, [Rust](http
 git clone https://github.com/Karthik-Kumar02/voozi.git
 cd voozi
 npm install
-scripts/build-engine-mac.sh   # builds the MLX speech helper
+scripts/build-engine-mac.sh   # builds the MLX cleanup helper
 npm run tauri build
 ```
 

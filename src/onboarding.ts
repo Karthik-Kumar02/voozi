@@ -208,8 +208,7 @@ const whisper: Step = async (card, next) => {
   });
 };
 
-// Speech and cleanup models in one go. Ollama and cloud users only need the speech model, and
-// Macs without a bundled engine (macOS 11.0 to 13.2) go straight to the Advanced choices.
+// Speech and cleanup models in one go. Ollama and cloud users only need the speech model.
 const download: Step = async (card, next) => {
   const s = await invoke<Settings>("get_settings");
   if (s.provider !== "local" || s.local_engine !== "bundled") return whisper(card, next);
