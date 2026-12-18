@@ -287,3 +287,11 @@ fn move_waits_while_old_app_runs() {
     assert!(old.join("settings.json").exists());
     assert!(!new.exists());
 }
+
+#[test]
+fn old_windows_hotkey_loads_as_fn() {
+    let s: Settings = serde_json::from_str(r#"{"version":1,"language":"auto","provider":"local","hotkey":"Ctrl+Win","learn_from_corrections":true,"keep_history":true,"whisper_model":"ggml-large-v3-turbo-q8_0.bin"}"#).unwrap();
+    assert_eq!(s.effective_hotkey(), "Fn");
+    let s: Settings = serde_json::from_str(r#"{"version":1,"language":"auto","provider":"local","hotkey":"RightAlt","learn_from_corrections":true,"keep_history":true,"whisper_model":"ggml-large-v3-turbo-q8_0.bin"}"#).unwrap();
+    assert_eq!(s.effective_hotkey(), "RightAlt");
+}

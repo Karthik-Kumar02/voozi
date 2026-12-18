@@ -62,10 +62,18 @@ fn upgrade_engine() -> LocalEngineKind {
 }
 
 pub fn default_hotkey() -> &'static str {
-    if cfg!(target_os = "windows") { "Ctrl+Win" } else { "Fn" }
+    "Fn"
 }
 
+/// The hotkeys the settings page offers on macOS.
+pub const HOTKEYS: [&str; 5] = ["Fn", "RightAlt", "RightCmd", "RightCtrl", "F13"];
+
 impl Settings {
+    /// The saved hotkey, or `Fn` when it is not one macOS offers (a leftover from the Windows build).
+    pub fn effective_hotkey(&self) -> &str {
+        if HOTKEYS.contains(&self.hotkey.as_str()) { &self.hotkey } else { default_hotkey() }
+    }
+
     /// Local served by the bundled engine (new installs), not by Ollama (0.1.5 upgraders).
     pub fn bundled(&self) -> bool {
         self.provider == ProviderKind::Local && self.local_engine == LocalEngineKind::Bundled

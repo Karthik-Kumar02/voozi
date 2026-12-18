@@ -165,7 +165,7 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     let last_hotkey_ms = Arc::new(AtomicI64::new(0));
     let seen = last_hotkey_ms.clone();
     std::thread::spawn(move || commands::forward_hotkeys(raw_rx, ctl_tx, &seen));
-    let key = settings.lock().unwrap().hotkey.clone();
+    let key = settings.lock().unwrap().effective_hotkey().to_string();
     let hotkey = hotkey::spawn(key, raw_tx.clone())
         .map_err(|e| eprintln!("hotkey listener not started: {e:#}"))
         .ok();
@@ -205,8 +205,6 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     });
 
     // The windows come after the state their pages call into ("create": false in tauri.conf.json).
-    // On Windows, building a webview pumps messages, so the settings page could load and call
-    // needs_setup before AppState existed, and stayed blank.
     for w in app.config().app.windows.clone() {
         tauri::WebviewWindowBuilder::from_config(app.handle(), &w)?.build()?;
     }
@@ -244,16 +242,10 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     // macOS tints a template icon to match a light or dark menu bar.
     #[cfg(target_os = "macos")]
     let tray = tray.icon(tauri::include_image!("icons/tray.png")).icon_as_template(true);
-    #[cfg(not(target_os = "macos"))]
-    let tray = match app.default_window_icon() {
-        Some(icon) => tray.icon(icon.clone()),
-        None => tray,
-    };
     tray.build(app)?;
 
-    // Windows has no Dock icon to reopen the window and hides new tray icons in the
-    // overflow, so the window shows on every launch there; on macOS only while setup is unfinished.
-    if !cfg!(target_os = "macos") || commands::setup_needed(&data_dir, &settings.lock().unwrap(), renamed).is_some() {
+    // The window shows on launch only while setup is unfinished.
+    if commands::setup_needed(&data_dir, &settings.lock().unwrap(), renamed).is_some() {
         show_main(app.handle());
     }
     Ok(())

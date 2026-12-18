@@ -26,12 +26,7 @@ fn lists_old_app(process_list: &str) -> bool {
 fn old_app_running() -> bool {
     #[cfg(target_os = "macos")]
     let out = run(Path::new("/bin/ps"), &["-xo", "comm="]);
-    #[cfg(windows)]
-    let out = run(
-        Path::new("tasklist"),
-        &["/FI", "IMAGENAME eq shabdly.exe", "/FO", "CSV", "/NH"],
-    );
-    #[cfg(not(any(target_os = "macos", windows)))]
+    #[cfg(not(target_os = "macos"))]
     let out: Option<String> = None;
     out.is_some_and(|o| lists_old_app(&o))
 }
@@ -67,15 +62,7 @@ fn alert(message: &str) {
             ],
         );
     }
-    #[cfg(windows)]
-    {
-        use windows_sys::Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_ICONWARNING, MB_OK};
-        let wide = |s: &str| s.encode_utf16().chain(Some(0)).collect::<Vec<u16>>();
-        let (text, title) = (wide(message), wide("Voozi"));
-        // SAFETY: both buffers are NUL-terminated UTF-16 and outlive the call; no owner window.
-        unsafe { MessageBoxW(std::ptr::null_mut(), text.as_ptr(), title.as_ptr(), MB_OK | MB_ICONWARNING) };
-    }
-    #[cfg(not(any(target_os = "macos", windows)))]
+    #[cfg(not(target_os = "macos"))]
     eprintln!("{message}");
 }
 
@@ -109,11 +96,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn lists_old_app_on_mac_and_windows() {
+    fn lists_old_app_on_mac() {
         assert!(lists_old_app("/usr/sbin/cfprefsd\n/Applications/Shabdly.app/Contents/MacOS/shabdly\n"));
         assert!(lists_old_app("/Users/a,b/Shabdly.app/Contents/MacOS/shabdly\n"));
-        assert!(lists_old_app("\"shabdly.exe\",\"4242\",\"Console\",\"1\",\"80,000 K\"\r\n"));
-        assert!(lists_old_app("\"Shabdly.exe\",\"4242\",\"Console\",\"1\",\"80,000 K\"\r\n"));
     }
 
     #[test]

@@ -20,11 +20,6 @@ pub fn parse_macos_version(v: &str) -> (u32, u32) {
 pub(crate) fn run(program: &Path, args: &[&str]) -> Option<String> {
     let mut cmd = Command::new(program);
     cmd.args(args);
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
-    }
     let out = cmd.output().ok()?;
     let mut text = String::from_utf8_lossy(&out.stdout).into_owned();
     text.push_str(&String::from_utf8_lossy(&out.stderr));
@@ -44,17 +39,6 @@ fn total_ram_bytes() -> u64 {
     run(Path::new("/usr/sbin/sysctl"), &["-n", "hw.memsize"])
         .and_then(|s| s.trim().parse().ok())
         .unwrap_or(0)
-}
-
-#[cfg(windows)]
-fn total_ram_bytes() -> u64 {
-    use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
-    // SAFETY: MEMORYSTATUSEX is plain data; dwLength is set as the API requires.
-    unsafe {
-        let mut m: MEMORYSTATUSEX = std::mem::zeroed();
-        m.dwLength = std::mem::size_of::<MEMORYSTATUSEX>() as u32;
-        if GlobalMemoryStatusEx(&mut m) != 0 { m.ullTotalPhys } else { 0 }
-    }
 }
 
 /// macOS (major, minor); (0, 0) elsewhere or when the probe fails.

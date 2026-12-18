@@ -53,11 +53,6 @@ pub struct SpawnCandidate {
 pub fn command_for(c: &SpawnCandidate, port: u16, token: &str) -> Command {
     let mut cmd = Command::new(&c.program);
     cmd.arg("--model").arg(&c.model_dir).arg("--port").arg(port.to_string()).args(&c.args).env(c.token_env, token);
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
-    }
     cmd
 }
 
@@ -99,29 +94,6 @@ impl Drop for KillOnDrop {
     }
 }
 
-/// Windows: the helper dies with Voozi, even on a force-quit (spec R3).
-#[cfg(windows)]
-fn contain(child: &Child) {
-    use std::os::windows::io::AsRawHandle;
-    use windows_sys::Win32::System::JobObjects::{
-        AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
-        JobObjectExtendedLimitInformation, SetInformationJobObject,
-    };
-    // SAFETY: plain Win32 calls on a live process handle. The job handle is never closed on
-    // purpose: Windows closes it when Voozi exits, which kills the helper.
-    unsafe {
-        let job = CreateJobObjectW(std::ptr::null(), std::ptr::null());
-        if job.is_null() {
-            return;
-        }
-        let mut info: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = std::mem::zeroed();
-        info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
-        let size = std::mem::size_of_val(&info) as u32;
-        SetInformationJobObject(job, JobObjectExtendedLimitInformation, &info as *const _ as *const _, size);
-        AssignProcessToJobObject(job, child.as_raw_handle() as _);
-    }
-}
-
 #[async_trait]
 impl Candidate for SpawnCandidate {
     fn name(&self) -> &'static str {
@@ -144,8 +116,6 @@ impl Candidate for SpawnCandidate {
             cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(fs::File::create(&log_path)?);
             let mut guard = KillOnDrop(Some(cmd.spawn().with_context(|| format!("starting {}", self.program.display()))?));
             let child = guard.0.as_mut().unwrap();
-            #[cfg(windows)]
-            contain(child);
             let _ = fs::write(self.data_dir.join("engine.pid"), child.id().to_string());
 
             let deadline = Instant::now() + Duration::from_secs(60);

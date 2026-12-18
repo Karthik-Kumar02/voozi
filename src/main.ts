@@ -34,9 +34,7 @@ type LearnEvent = { kind: string; word: string; heard: string };
 export const isMac = navigator.userAgent.includes("Mac");
 // Only macOS has the sidebar window material; elsewhere the sidebar is solid.
 document.documentElement.classList.toggle("mac", isMac);
-export const HOTKEYS = isMac
-  ? ["Fn", "RightAlt", "RightCmd", "RightCtrl", "F13"]
-  : ["Ctrl+Win", "RightAlt", "RightCtrl", "Ctrl+Shift"];
+export const HOTKEYS = ["Fn", "RightAlt", "RightCmd", "RightCtrl", "F13"];
 export const LANGUAGES: [Settings["language"], string][] = [
   ["auto", "Auto (English stays English, Hindi as Hinglish)"],
   ["english", "English"],
