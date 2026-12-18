@@ -261,7 +261,7 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    let app = tauri::Builder::default()
+    let mut app = tauri::Builder::default()
         // Launching Voozi again brings up the running copy instead of starting a second one.
         .plugin(tauri_plugin_single_instance::init(|app, _, _| show_main(app)))
         .plugin(tauri_plugin_opener::init())
@@ -315,6 +315,10 @@ pub fn run() {
         ])
         .build(tauri::generate_context!())
         .expect("error while building Voozi");
+    // tao applies its default Regular policy at launch, overriding LSUIElement and showing a Dock
+    // icon; setting the policy here, before the loop starts, keeps it out of the Dock.
+    #[cfg(target_os = "macos")]
+    app.set_activation_policy(tauri::ActivationPolicy::Accessory);
     app.run(|app, event| {
         // Clicking the Dock icon brings the settings window back.
         #[cfg(target_os = "macos")]
