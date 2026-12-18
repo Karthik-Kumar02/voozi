@@ -100,10 +100,21 @@ pub(crate) fn new_engine(data_dir: &Path, engines_dir: &Path, spec: Option<&Mode
 }
 
 pub fn show_main(app: &AppHandle) {
+    #[cfg(target_os = "macos")]
+    let _ = app.set_activation_policy(tauri::ActivationPolicy::Regular);
     if let Some(w) = app.get_webview_window("main") {
         let _ = w.show();
         let _ = w.set_focus();
     }
+}
+
+/// Hide the settings window. On macOS the Dock icon shows only while the settings window is open.
+pub fn hide_main(app: &AppHandle) {
+    if let Some(w) = app.get_webview_window("main") {
+        let _ = w.hide();
+    }
+    #[cfg(target_os = "macos")]
+    let _ = app.set_activation_policy(tauri::ActivationPolicy::Accessory);
 }
 
 fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
@@ -250,7 +261,8 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    let app = tauri::Builder::default()
+    #[allow(unused_mut)] // only the macOS policy call below needs mut
+    let mut app = tauri::Builder::default()
         // Launching Voozi again brings up the running copy instead of starting a second one.
         .plugin(tauri_plugin_single_instance::init(|app, _, _| show_main(app)))
         .plugin(tauri_plugin_opener::init())
@@ -260,7 +272,7 @@ pub fn run() {
             if let WindowEvent::CloseRequested { api, .. } = e {
                 if w.label() == "main" {
                     api.prevent_close();
-                    let _ = w.hide();
+                    hide_main(w.app_handle());
                 }
             }
         })
@@ -304,6 +316,10 @@ pub fn run() {
         ])
         .build(tauri::generate_context!())
         .expect("error while building Voozi");
+    // tao applies its default Regular policy at launch, overriding LSUIElement and showing a Dock
+    // icon; setting the policy here, before the loop starts, keeps it out of the Dock.
+    #[cfg(target_os = "macos")]
+    app.set_activation_policy(tauri::ActivationPolicy::Accessory);
     app.run(|app, event| {
         // Clicking the Dock icon brings the settings window back.
         #[cfg(target_os = "macos")]

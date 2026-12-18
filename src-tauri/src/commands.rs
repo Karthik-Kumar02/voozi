@@ -198,9 +198,7 @@ pub fn has_api_key(provider: String) -> bool {
 /// Paste a history item into the app that was in front before Voozi's window.
 #[tauri::command]
 pub async fn reinsert(app: AppHandle, state: State<'_, AppState>, text: String) -> CmdResult<()> {
-    if let Some(w) = app.get_webview_window("main") {
-        let _ = w.hide();
-    }
+    crate::hide_main(&app);
     let platform = state.deps.platform.clone();
     tauri::async_runtime::spawn_blocking(move || {
         std::thread::sleep(std::time::Duration::from_millis(400));
