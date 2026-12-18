@@ -78,7 +78,7 @@ pub(crate) fn chunk_level(chunk: &[f32], channels: u16) -> f32 {
 }
 
 /// Input devices for the Settings picker.
-#[derive(serde::Serialize)]
+#[derive(Debug, serde::Serialize)]
 pub struct MicList {
     pub default: Option<String>,
     pub names: Vec<String>,
@@ -88,14 +88,21 @@ fn device_name(d: &cpal::Device) -> Option<String> {
     d.description().ok().map(|d| d.name().to_string())
 }
 
-/// Names of the input devices in host order; a device that will not describe
-/// itself is skipped and a failed enumeration gives an empty list.
-pub fn list_inputs() -> MicList {
+/// Assemble the list from what the host reported. A failed enumeration is an
+/// error (release builds abort on panic, so nothing here may rely on catching one);
+/// a device that will not describe itself is skipped.
+pub(crate) fn build_list<I: IntoIterator<Item = Option<String>>>(
+    default: Option<String>,
+    devices: Result<I, String>,
+) -> Result<MicList, String> {
+    Ok(MicList { default, names: devices?.into_iter().flatten().collect() })
+}
+
+/// Input devices for the Settings picker, in host order.
+pub fn list_inputs() -> Result<MicList, String> {
     let host = cpal::default_host();
-    MicList {
-        default: host.default_input_device().as_ref().and_then(device_name),
-        names: host.input_devices().map(|ds| ds.filter_map(|d| device_name(&d)).collect()).unwrap_or_default(),
-    }
+    let devices = host.input_devices().map(|ds| ds.map(|d| device_name(&d))).map_err(|e| e.to_string());
+    build_list(host.default_input_device().as_ref().and_then(device_name), devices)
 }
 
 #[derive(Debug, PartialEq)]
@@ -345,6 +352,14 @@ mod tests {
         // No earlier stream: the current one is untouched.
         let (same, ch, rate) = join_segments(Vec::new(), vec![0.3; 10], 2, 48_000);
         assert_eq!((same.len(), ch, rate), (10, 2, 48_000));
+    }
+
+    #[test]
+    fn a_failed_enumeration_is_an_error_not_an_empty_list() {
+        let failed: Result<Vec<Option<String>>, String> = Err("host unavailable".into());
+        assert_eq!(build_list(None, failed).unwrap_err(), "host unavailable");
+        let ok = build_list(Some("A".into()), Ok(vec![Some("A".into()), None, Some("B".into())])).unwrap();
+        assert_eq!(ok.names, vec!["A", "B"]);
     }
 
     fn names(v: &[&str]) -> Vec<String> {

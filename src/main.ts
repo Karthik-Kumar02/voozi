@@ -3,7 +3,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { collapse, enter, flip, leave } from "./motion";
-import { type MicList, micOptions } from "./mics";
+import { type MicList, loadMics, micOptions } from "./mics";
 import { GLOBE_WARNING, type ModelsStatus, gb, progressBar, startOnboarding } from "./onboarding";
 
 export type Settings = {
@@ -228,7 +228,7 @@ function keyProvider(p: Settings["provider"]) {
 }
 
 async function renderSettings(root: HTMLElement) {
-  const [s, mics] = await Promise.all([invoke<Settings>("get_settings"), invoke<MicList>("list_mics")]);
+  const [s, mics] = await Promise.all([invoke<Settings>("get_settings"), loadMics(() => invoke<MicList>("list_mics"))]);
   const kp = keyProvider(s.provider);
   const hasKey = kp ? await invoke<boolean>("has_api_key", { provider: kp }) : false;
   const hint = kp ? "Only your transcript and dictionary words are sent to this provider." : "Everything stays on this computer.";

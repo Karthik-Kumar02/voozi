@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { micOptions } from "../src/mics.ts";
+import { loadMics, micOptions } from "../src/mics.ts";
 
 const list = { default: "MacBook Pro Microphone", names: ["MacBook Pro Microphone", "USB Mic"] };
 
@@ -22,4 +22,10 @@ test("missing_saved_mic_stays_selected", () => {
 
 test("no default device", () => {
   assert.deepEqual(micOptions({ default: null, names: [] }, null), [["", "System default"]]);
+});
+
+test("listing failure falls back to System default", async () => {
+  const got = await loadMics(() => Promise.reject("host unavailable"));
+  assert.deepEqual(micOptions(got, null), [["", "System default"]]);
+  assert.deepEqual(await loadMics(() => Promise.resolve(list)), list);
 });

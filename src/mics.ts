@@ -7,3 +7,12 @@ export function micOptions(list: MicList, saved: string | null): [string, string
   if (saved && !list.names.includes(saved)) out.push([saved, `${saved} (not connected)`]);
   return out;
 }
+
+/** The mic list, or an empty one (so Settings shows "System default") when listing fails. */
+export async function loadMics(list: () => Promise<MicList>): Promise<MicList> {
+  try {
+    return await list();
+  } catch {
+    return { default: null, names: [] };
+  }
+}

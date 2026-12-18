@@ -551,10 +551,8 @@ pub async fn request_microphone() -> bool {
 
 /// The input devices for the Settings picker.
 #[tauri::command]
-pub async fn list_mics() -> crate::capture::MicList {
-    tauri::async_runtime::spawn_blocking(crate::capture::list_inputs)
-        .await
-        .unwrap_or(crate::capture::MicList { default: None, names: Vec::new() })
+pub async fn list_mics() -> CmdResult<crate::capture::MicList> {
+    tauri::async_runtime::spawn_blocking(crate::capture::list_inputs).await.map_err(msg)?
 }
 
 /// Open an OS settings page: "accessibility", "input_monitoring", "keyboard"
