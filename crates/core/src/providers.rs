@@ -112,7 +112,7 @@ impl CleanupProvider for OllamaProvider {
     }
 }
 
-/// Any server speaking OpenAI-style `/v1/chat/completions`: the bundled MLX helper and llama-server.
+/// Any server speaking OpenAI-style `/v1/chat/completions`: the bundled MLX helper.
 pub struct OpenAiProvider {
     pub base_url: String,
     pub token: String,

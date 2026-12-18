@@ -92,7 +92,7 @@ pub fn finish_sentence(text: &str) -> String {
         .char_indices()
         .filter(|&(i, c)| is_end_mark(c) && t[i + c.len_utf8()..].starts_with(char::is_whitespace))
         .map(|(i, c)| i + c.len_utf8())
-        .last()
+        .next_back()
         .unwrap_or(0);
     let (head, tail) = t.split_at(start);
     let sentence = tail.trim_start();

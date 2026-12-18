@@ -1,5 +1,4 @@
-//! Global hotkey listener. macOS uses a listen-only CoreGraphics event tap;
-//! Windows uses rdev. Both feed raw key changes into one shared `Tracker`.
+//! Global hotkey listener. A listen-only CoreGraphics event tap feeds raw key changes into a shared `Tracker`.
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex};
 
@@ -261,51 +260,6 @@ mod backend {
     }
 }
 
-#[cfg(target_os = "windows")]
-mod backend {
-    use super::Raw;
-    use rdev::{EventType, Key};
-    use std::sync::mpsc::Sender;
-
-    fn raw(k: Key) -> Option<Raw> {
-        Some(match k {
-            Key::Function => Raw::Fn,
-            Key::ControlLeft => Raw::CtrlL,
-            Key::ControlRight => Raw::CtrlR,
-            Key::Alt => Raw::AltL,
-            Key::AltGr => Raw::AltR,
-            Key::ShiftLeft => Raw::ShiftL,
-            Key::ShiftRight => Raw::ShiftR,
-            Key::MetaLeft => Raw::MetaL,
-            Key::MetaRight => Raw::MetaR,
-            Key::Escape => Raw::Esc,
-            Key::Return | Key::KpReturn => Raw::Enter,
-            Key::F1 => Raw::F(1),
-            Key::F2 => Raw::F(2),
-            Key::F3 => Raw::F(3),
-            Key::F4 => Raw::F(4),
-            Key::F5 => Raw::F(5),
-            Key::F6 => Raw::F(6),
-            Key::F7 => Raw::F(7),
-            Key::F8 => Raw::F(8),
-            Key::F9 => Raw::F(9),
-            Key::F10 => Raw::F(10),
-            Key::F11 => Raw::F(11),
-            Key::F12 => Raw::F(12),
-            _ => return None,
-        })
-    }
-
-    pub fn listen(feed: impl Fn(Raw, bool) + Send + 'static, ready: Sender<anyhow::Result<()>>) {
-        let _ = ready.send(Ok(()));
-        let _ = rdev::listen(move |e| match e.event_type {
-            EventType::KeyPress(k) => raw(k).into_iter().for_each(|r| feed(r, true)),
-            EventType::KeyRelease(k) => raw(k).into_iter().for_each(|r| feed(r, false)),
-            _ => {}
-        });
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -322,7 +276,7 @@ mod tests {
 
     #[test]
     fn combo_needs_all_keys_and_either_side() {
-        let mut t = Tracker::new("Ctrl+Win").unwrap();
+        let mut t = Tracker::new("Ctrl+Cmd").unwrap();
         assert_eq!(t.handle(Raw::CtrlR, true), None);
         assert_eq!(t.handle(Raw::MetaL, true), Some(Down));
         assert_eq!(t.handle(Raw::CtrlR, false), Some(Up));

@@ -39,6 +39,15 @@ impl MacPlatform {
     pub fn new() -> Self {
         MacPlatform { enabled: Mutex::new(HashSet::new()) }
     }
+}
+
+impl Default for MacPlatform {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl MacPlatform {
 
     /// The frontmost app's AX element. Electron apps (Slack, VS Code, Claude...)
     /// only expose their text once asked via AXManualAccessibility.

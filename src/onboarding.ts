@@ -3,7 +3,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { openUrl } from "@tauri-apps/plugin-opener";
-import { HOTKEYS, LANGUAGES, type Settings, esc, isMac, options } from "./main";
+import { HOTKEYS, LANGUAGES, keyLabel, type Settings, esc, isMac, options } from "./main";
 import { SPRING, SPRING_MS, enter } from "./motion";
 
 type Step = (card: HTMLElement, next: () => void) => Promise<void> | void;
@@ -13,7 +13,6 @@ type Progress = { kind: "all" | "model" | "whisper"; done: number; total: number
 export type ModelsStatus = {
   speech_ready: boolean;
   engine_ready: boolean;
-  engine_offered: boolean;
   best_offered: boolean;
   bytes_needed: number;
   free_bytes: number;
@@ -209,14 +208,12 @@ const whisper: Step = async (card, next) => {
   });
 };
 
-// Speech and cleanup models in one go. Ollama and cloud users only need the speech model, and
-// Macs without a bundled engine (macOS 11.0 to 13.2) go straight to the Advanced choices.
+// Speech and cleanup models in one go. Ollama and cloud users only need the speech model.
 const download: Step = async (card, next) => {
   const s = await invoke<Settings>("get_settings");
   if (s.provider !== "local" || s.local_engine !== "bundled") return whisper(card, next);
   card.innerHTML = `<h2>Download</h2><p>Checking for models...</p>`;
   const m = await invoke<ModelsStatus>("models_status");
-  if (!m.engine_offered) return advanced(card, next);
   if (!m.bytes_needed) {
     // The engine started before this check copied a cached model in, so it may be on a backup.
     if ((await invoke<{ state: string }>("engine_status")).state !== "builtin") invoke("retry_engine");
@@ -267,9 +264,9 @@ const practice: Step = async (card, next) => {
   };
   card.innerHTML = `
     <h2>Try it</h2>
-    <label>Dictation key<select id="hotkey">${options(HOTKEYS.map((k) => [k, k] as [string, string]), s.hotkey)}</select></label>
+    <label>Dictation key<select id="hotkey">${options(HOTKEYS, s.hotkey)}</select></label>
     <label>Language<select id="language">${options(LANGUAGES, s.language)}</select></label>
-    <p><strong id="say">Hold ${esc(s.hotkey)} and say hello</strong></p>
+    <p><strong id="say">Hold ${esc(keyLabel(s.hotkey))} and say hello</strong></p>
     <textarea class="practice" placeholder="Your words appear here"></textarea>
     <div id="health" class="status"></div>
     <div id="globe" class="status bad"></div>
@@ -297,7 +294,7 @@ const practice: Step = async (card, next) => {
   card.querySelector("#hotkey")!.addEventListener("change", async (ev) => {
     const hotkey = (ev.target as HTMLSelectElement).value;
     await save({ hotkey });
-    card.querySelector("#say")!.textContent = `Hold ${hotkey} and say hello`;
+    card.querySelector("#say")!.textContent = `Hold ${keyLabel(hotkey)} and say hello`;
     watch();
   });
   card.querySelector("#language")!.addEventListener("change", (ev) => save({ language: (ev.target as HTMLSelectElement).value as Settings["language"] }));

@@ -1,12 +1,12 @@
-//! The bundled cleanup engine (spec section 4): walks the fallback chain (MLX helper or
-//! llama-server, then Ollama, then the raw transcript), restarts helpers that crash, hang or stop
+//! The bundled cleanup engine (spec section 4): walks the fallback chain (MLX helper,
+//! then Ollama, then the raw transcript), restarts helpers that crash, hang or stop
 //! answering, and kills a helper orphaned by a force-quit.
 use crate::machine::run;
 use anyhow::{Context, anyhow, bail};
 use async_trait::async_trait;
 use serde::Serialize;
 use voozi_core::model_store::model_dir;
-use voozi_core::models::{EngineKind, ModelSpec};
+use voozi_core::models::ModelSpec;
 use voozi_core::pipeline::{finish_sentence_from, warm_up};
 use voozi_core::prompt::system_prompt;
 use voozi_core::providers::{CleanupProvider, OllamaProvider, OpenAiProvider};
@@ -35,13 +35,13 @@ pub struct Running {
     pub child: Option<Child>,
 }
 
-/// A helper process speaking `/v1/chat/completions`: the Mac MLX helper or llama-server.
+/// A helper process speaking `/v1/chat/completions`: the Mac MLX helper.
 pub struct SpawnCandidate {
     pub name: &'static str,
     pub program: PathBuf,
     pub args: Vec<OsString>,
     pub token_env: &'static str,
-    /// The MLX model folder, or the `.gguf` file for llama-server.
+    /// The MLX model folder.
     pub model_dir: PathBuf,
     /// Holds `engine.pid` and `engine.log` (the helper's stderr).
     pub data_dir: PathBuf,
@@ -53,11 +53,6 @@ pub struct SpawnCandidate {
 pub fn command_for(c: &SpawnCandidate, port: u16, token: &str) -> Command {
     let mut cmd = Command::new(&c.program);
     cmd.arg("--model").arg(&c.model_dir).arg("--port").arg(port.to_string()).args(&c.args).env(c.token_env, token);
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
-    }
     cmd
 }
 
@@ -71,7 +66,7 @@ fn free_port() -> anyhow::Result<u16> {
     Ok(std::net::TcpListener::bind("127.0.0.1:0")?.local_addr()?.port())
 }
 
-/// The port was taken between the pick and the bind. Not "listen": llama-server logs "listening"
+/// The port was taken between the pick and the bind. Not "listen": a helper may log "listening"
 /// on every start, so a later crash would be retried for nothing.
 fn port_taken(log: &str) -> bool {
     let log = log.to_lowercase();
@@ -99,29 +94,6 @@ impl Drop for KillOnDrop {
     }
 }
 
-/// Windows: the helper dies with Voozi, even on a force-quit (spec R3).
-#[cfg(windows)]
-fn contain(child: &Child) {
-    use std::os::windows::io::AsRawHandle;
-    use windows_sys::Win32::System::JobObjects::{
-        AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
-        JobObjectExtendedLimitInformation, SetInformationJobObject,
-    };
-    // SAFETY: plain Win32 calls on a live process handle. The job handle is never closed on
-    // purpose: Windows closes it when Voozi exits, which kills the helper.
-    unsafe {
-        let job = CreateJobObjectW(std::ptr::null(), std::ptr::null());
-        if job.is_null() {
-            return;
-        }
-        let mut info: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = std::mem::zeroed();
-        info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
-        let size = std::mem::size_of_val(&info) as u32;
-        SetInformationJobObject(job, JobObjectExtendedLimitInformation, &info as *const _ as *const _, size);
-        AssignProcessToJobObject(job, child.as_raw_handle() as _);
-    }
-}
-
 #[async_trait]
 impl Candidate for SpawnCandidate {
     fn name(&self) -> &'static str {
@@ -144,8 +116,6 @@ impl Candidate for SpawnCandidate {
             cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(fs::File::create(&log_path)?);
             let mut guard = KillOnDrop(Some(cmd.spawn().with_context(|| format!("starting {}", self.program.display()))?));
             let child = guard.0.as_mut().unwrap();
-            #[cfg(windows)]
-            contain(child);
             let _ = fs::write(self.data_dir.join("engine.pid"), child.id().to_string());
 
             let deadline = Instant::now() + Duration::from_secs(60);
@@ -477,61 +447,30 @@ fn spawn_candidate(
     })
 }
 
-/// The spec section 4 table for this OS. `spec` is `None` on macOS 11.0 to 13.2 (no bundled
-/// engine); `gguf_fallback` is the Mac llama-server backup model, when it is present.
-pub fn chain(
-    app_data: &Path,
-    engines_dir: &Path,
-    spec: Option<&ModelSpec>,
-    gguf_fallback: Option<&ModelSpec>,
-) -> Vec<Box<dyn Candidate>> {
-    let models = app_data.join("models");
-    let llama_bin = engines_dir.join(if cfg!(windows) { "win/llama/llama-server.exe" } else { "mac/llama/llama-server" });
-    let llama = |spec: &ModelSpec, gpu_layers: &str| {
-        let gguf = model_dir(&models, spec).join(spec.files[0].name);
-        let args = ["--host", "127.0.0.1", "-c", "8192", "-np", "1", "-ngl", gpu_layers];
-        spawn_candidate("llama-server", llama_bin.clone(), gguf, &args, "LLAMA_API_KEY", app_data, spec)
-    };
-    let mut c = Vec::new();
-    if let Some(spec) = spec {
-        if spec.engine == EngineKind::Mlx {
-            let pid = std::process::id().to_string();
-            let program = engines_dir.join("mac/voozi-engine");
-            let dir = model_dir(&models, spec);
-            c.push(spawn_candidate("mlx", program, dir, &["--parent-pid", &pid], "VOOZI_ENGINE_TOKEN", app_data, spec));
-            if let Some(g) = gguf_fallback {
-                c.push(llama(g, "99"));
-            }
-        } else {
-            c.push(llama(spec, "99"));
-            if cfg!(windows) {
-                c.push(llama(spec, "0"));
-            }
-        }
-    }
-    c.push(Box::new(OllamaCandidate));
-    c
+/// The spec section 4 table: the MLX helper for `spec`, then Ollama.
+pub fn chain(app_data: &Path, engines_dir: &Path, spec: &ModelSpec) -> Vec<Box<dyn Candidate>> {
+    let pid = std::process::id().to_string();
+    let program = engines_dir.join("mac/voozi-engine");
+    let dir = model_dir(&app_data.join("models"), spec);
+    vec![
+        spawn_candidate("mlx", program, dir, &["--parent-pid", &pid], "VOOZI_ENGINE_TOKEN", app_data, spec),
+        Box::new(OllamaCandidate),
+    ]
 }
 
 /// Our helper executables, by file name.
 fn is_ours(exe: &str) -> bool {
     let name = Path::new(exe.trim()).file_name().and_then(|n| n.to_str()).unwrap_or("");
-    matches!(name, "voozi-engine" | "llama-server" | "llama-server.exe")
+    name == "voozi-engine"
 }
 
-/// Orphan fail-safe (llama-server on Mac has no parent watch): kills the PID in `engine.pid` if it
+/// Orphan fail-safe for a helper that outlived a force-quit: kills the PID in `engine.pid` if it
 /// is one of our helpers, then deletes the file.
 pub fn kill_stale(data_dir: &Path) {
     let file = data_dir.join("engine.pid");
     if let Some(pid) = fs::read_to_string(&file).ok().and_then(|s| s.trim().parse::<u32>().ok()) {
         let pid = pid.to_string();
-        if cfg!(windows) {
-            let filter = format!("PID eq {pid}");
-            let out = run(Path::new("tasklist"), &["/FI", &filter, "/FO", "CSV", "/NH"]).unwrap_or_default();
-            if is_ours(out.split(',').next().unwrap_or("").trim_matches('"')) {
-                run(Path::new("taskkill"), &["/PID", &pid, "/F"]);
-            }
-        } else if is_ours(&run(Path::new("/bin/ps"), &["-p", &pid, "-o", "comm="]).unwrap_or_default()) {
+        if is_ours(&run(Path::new("/bin/ps"), &["-p", &pid, "-o", "comm="]).unwrap_or_default()) {
             run(Path::new("/bin/kill"), &["-9", &pid]);
         }
     }
@@ -598,11 +537,7 @@ mod tests {
 
     /// A child process that has already exited, as a crashed helper looks.
     fn exited_child() -> Child {
-        let mut c = if cfg!(windows) {
-            Command::new("cmd").args(["/C", "exit 1"]).spawn().unwrap()
-        } else {
-            Command::new("sh").args(["-c", "exit 1"]).spawn().unwrap()
-        };
+        let mut c = Command::new("sh").args(["-c", "exit 1"]).spawn().unwrap();
         c.wait().unwrap();
         c
     }
@@ -766,11 +701,11 @@ mod tests {
     async fn live_mlx_helper_starts_and_cleans() {
         let model = PathBuf::from(std::env::var("VOOZI_TEST_MLX_MODEL").expect("VOOZI_TEST_MLX_MODEL"));
         let data = tempfile::tempdir().unwrap();
-        let spec = voozi_core::models::pick(voozi_core::models::Os::Mac, (14, 0), Speed::Fast).unwrap();
+        let spec = voozi_core::models::pick(Speed::Fast);
         std::fs::create_dir_all(data.path().join("models")).unwrap();
         std::os::unix::fs::symlink(&model, model_dir(&data.path().join("models"), spec)).unwrap();
         let engines = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("engines");
-        let mut c = chain(data.path(), &engines, Some(spec), None);
+        let mut c = chain(data.path(), &engines, spec);
         c.truncate(1);
         let engine = LocalEngine::new(c);
         engine.ensure().await;
@@ -851,6 +786,13 @@ mod tests {
     }
 
     #[test]
+    fn chain_is_mlx_then_ollama() {
+        let spec = voozi_core::models::pick(Speed::Fast);
+        let names: Vec<_> = chain(Path::new("/x"), Path::new("/e"), spec).iter().map(|c| c.name()).collect();
+        assert_eq!(names, ["mlx", "ollama"]);
+    }
+
+    #[test]
     fn only_a_taken_port_is_retried() {
         assert!(port_taken("couldn't bind HTTP server socket, hostname: 127.0.0.1, port: 5123"));
         assert!(port_taken("cannot listen on 127.0.0.1:5123: POSIXErrorCode(rawValue: 48): Address already in use"));
@@ -860,8 +802,7 @@ mod tests {
     #[test]
     fn only_our_helpers_are_killed() {
         assert!(is_ours("/Applications/Voozi.app/Contents/Resources/engines/mac/voozi-engine"));
-        assert!(is_ours("llama-server.exe"));
-        assert!(is_ours("/x/engines/mac/llama/llama-server"));
+        assert!(!is_ours("llama-server"));
         assert!(!is_ours("/usr/bin/python3"));
         assert!(!is_ours(""));
     }

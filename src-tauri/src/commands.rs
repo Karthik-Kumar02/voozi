@@ -360,16 +360,13 @@ async fn download_missing(
     app: &AppHandle,
     models: &Path,
     whisper: Option<&str>,
-    spec: Option<&'static ModelSpec>,
+    spec: &'static ModelSpec,
 ) -> CmdResult<bool> {
     let speech = whisper.map_or(0, |w| speech_needs(models, w));
-    let engine = match spec {
-        Some(spec) => engine_needs(models.to_path_buf(), spec).await?,
-        None => 0,
-    };
+    let engine = engine_needs(models.to_path_buf(), spec).await?;
     disk_check(speech + engine, machine::free_bytes(models))?;
     // Whole files, so the bar matches what download_model reports for files already there.
-    let total = speech + if engine > 0 { spec.map_or(0, total_bytes) } else { 0 };
+    let total = speech + if engine > 0 { total_bytes(spec) } else { 0 };
     let emit = |done: u64| {
         let _ = app.emit("setup-progress", serde_json::json!({ "kind": "all", "done": done, "total": total }));
     };
@@ -383,7 +380,7 @@ async fn download_missing(
             .await
             .map_err(failed)?;
     }
-    if let Some(spec) = spec.filter(|_| engine > 0) {
+    if engine > 0 {
         setup::download_model(spec, models, |done, _| emit(speech + done)).await.map_err(failed)?;
     }
     Ok(engine > 0)
@@ -393,7 +390,7 @@ async fn download_missing(
 /// and stops the old one. On failure the old engine keeps running.
 async fn swap_engine(state: &AppState, spec: &'static ModelSpec) -> CmdResult<()> {
     let data_dir = state.deps.data_dir.as_ref().ok_or("no data folder")?;
-    let new = crate::new_engine(data_dir, &state.engines_dir, Some(spec));
+    let new = crate::new_engine(data_dir, &state.engines_dir, spec);
     new.ensure().await;
     if new.status() != EngineStatus::Builtin {
         new.stop();
@@ -420,11 +417,9 @@ fn update_settings(state: &AppState, change: impl FnOnce(&mut Settings)) -> CmdR
 pub struct ModelsStatus {
     pub speech_ready: bool,
     pub engine_ready: bool,
-    /// False on macOS 11.0 to 13.2: no bundled engine, so setup offers Ollama or a cloud engine.
-    pub engine_offered: bool,
-    /// Settings shows Best quality only when true (16 GB of RAM or more and a usable GPU).
+    /// Settings shows Best quality only when true (16 GB of RAM or more).
     pub best_offered: bool,
-    /// Bytes still to download for both. 0 for the engine on macOS 11.0 to 13.2 (none offered).
+    /// Bytes still to download for both.
     pub bytes_needed: u64,
     pub free_bytes: u64,
 }
@@ -434,16 +429,11 @@ pub async fn models_status(state: State<'_, AppState>) -> CmdResult<ModelsStatus
     let s = state.deps.settings.lock().unwrap().clone();
     let models = models_dir(&state)?;
     let speech = speech_needs(&models, &s.whisper_model);
-    let spec = machine::chosen_spec(&s, &state.engines_dir);
-    let engine = match spec {
-        Some(spec) => engine_needs(models.clone(), spec).await?,
-        None => 0,
-    };
+    let engine = engine_needs(models.clone(), machine::chosen_spec(&s)).await?;
     Ok(ModelsStatus {
         speech_ready: models.join(&s.whisper_model).exists(),
         engine_ready: engine == 0,
-        engine_offered: spec.is_some(),
-        best_offered: best_offered(machine::ram_gb(), machine::has_gpu(&state.engines_dir)),
+        best_offered: best_offered(machine::ram_gb()),
         bytes_needed: speech + engine,
         free_bytes: machine::free_bytes(&models),
     })
@@ -454,7 +444,7 @@ pub async fn models_status(state: State<'_, AppState>) -> CmdResult<ModelsStatus
 pub async fn download_models(app: AppHandle, state: State<'_, AppState>) -> CmdResult<()> {
     let _guard = start_download(&state.downloading)?;
     let s = state.deps.settings.lock().unwrap().clone();
-    let spec = machine::chosen_spec(&s, &state.engines_dir);
+    let spec = machine::chosen_spec(&s);
     let fetched = download_missing(&app, &models_dir(&state)?, Some(&s.whisper_model), spec).await?;
     if fetched && s.bundled() {
         let local = state.local.lock().unwrap().clone();
@@ -468,17 +458,15 @@ pub async fn download_models(app: AppHandle, state: State<'_, AppState>) -> CmdR
 #[tauri::command]
 pub async fn set_speed(app: AppHandle, state: State<'_, AppState>, speed: Speed) -> CmdResult<()> {
     let _guard = start_download(&state.downloading)?;
-    if speed == Speed::Best && !best_offered(machine::ram_gb(), machine::has_gpu(&state.engines_dir)) {
+    if speed == Speed::Best && !best_offered(machine::ram_gb()) {
         return Err("Best quality needs 16 GB of memory or more".into());
     }
     let mut s = state.deps.settings.lock().unwrap().clone();
     s.speed = Some(speed);
-    // None: no bundled engine on this macOS, so only the setting is saved.
-    if let Some(spec) = machine::chosen_spec(&s, &state.engines_dir) {
-        download_missing(&app, &models_dir(&state)?, None, Some(spec)).await?;
-        if s.bundled() {
-            swap_engine(&state, spec).await?;
-        }
+    let spec = machine::chosen_spec(&s);
+    download_missing(&app, &models_dir(&state)?, None, spec).await?;
+    if s.bundled() {
+        swap_engine(&state, spec).await?;
     }
     update_settings(&state, |s| s.speed = Some(speed))
 }
@@ -504,7 +492,7 @@ pub async fn try_builtin_switch(state: State<'_, AppState>) -> CmdResult<bool> {
     if s.builtin_offer_done || s.provider != ProviderKind::Local {
         return Ok(false);
     }
-    let Some(spec) = machine::chosen_spec(&s, &state.engines_dir) else { return Ok(false) };
+    let spec = machine::chosen_spec(&s);
     if engine_needs(models_dir(&state)?, spec).await? > 0 || swap_engine(&state, spec).await.is_err() {
         return Ok(false);
     }

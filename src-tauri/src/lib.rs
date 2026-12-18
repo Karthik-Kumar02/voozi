@@ -14,8 +14,7 @@ use commands::AppState;
 use dictation::{Controller, Deps, Emit};
 use engine::{LazyAsr, SwitchProvider};
 use local_engine::LocalEngine;
-use voozi_core::model_store::model_dir;
-use voozi_core::models::{CATALOG, EngineKind, ModelSpec};
+use voozi_core::models::ModelSpec;
 use voozi_core::pipeline::{unload, warm_up};
 use voozi_core::providers::OllamaProvider;
 use voozi_core::settings::{LocalEngineKind, ProviderKind, Settings};
@@ -35,30 +34,6 @@ const OVERLAY_BOTTOM_GAP: f64 = 80.0;
 
 /// A monitor as (x, y, width, height, scale), all in physical pixels.
 type MonitorRect = (i32, i32, u32, u32, f64);
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn overlay_goes_bottom_center_of_monitor_under_cursor() {
-        let mons = [(0, 0, 3024, 1964, 2.0), (3024, 0, 1920, 1080, 1.0)];
-        // Retina screen: 240x48 logical is 480x96 physical, 80 logical above the bottom.
-        assert_eq!(overlay_position(&mons, (1679.0, 1420.0)), Some((1272.0, 1964.0 - 96.0 - 160.0)));
-        assert_eq!(overlay_position(&mons, (3500.0, 10.0)), Some((3024.0 + 840.0, 1080.0 - 48.0 - 80.0)));
-        // Cursor outside every monitor: use the first one.
-        assert_eq!(overlay_position(&mons, (-5.0, -5.0)), Some((1272.0, 1708.0)));
-        assert_eq!(overlay_position(&[], (0.0, 0.0)), None);
-    }
-
-    #[test]
-    fn windows_are_built_in_setup_after_the_state() {
-        let conf: serde_json::Value = serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
-        for w in conf["app"]["windows"].as_array().unwrap() {
-            assert_eq!(w["create"], false, "{}", w["label"]);
-        }
-    }
-}
 
 /// Bottom center of the monitor under the cursor (physical pixels), 80 px
 /// above its bottom edge; the first monitor when the cursor is on none.
@@ -87,16 +62,9 @@ fn place_overlay(app: &AppHandle) {
     }
 }
 
-/// The Mac llama-server backup for an MLX model: the GGUF of the same speed, when it is on disk.
-fn gguf_fallback(data_dir: &Path, spec: Option<&ModelSpec>) -> Option<&'static ModelSpec> {
-    let spec = spec.filter(|s| s.engine == EngineKind::Mlx)?;
-    let g = CATALOG.iter().find(|g| g.engine == EngineKind::Llama && g.speed == spec.speed)?;
-    model_dir(&data_dir.join("models"), g).join(g.files[0].name).exists().then_some(g)
-}
-
 /// A (not yet started) bundled engine for `spec`, with this machine's fallback chain.
-pub(crate) fn new_engine(data_dir: &Path, engines_dir: &Path, spec: Option<&ModelSpec>) -> Arc<LocalEngine> {
-    LocalEngine::new(local_engine::chain(data_dir, engines_dir, spec, gguf_fallback(data_dir, spec)))
+pub(crate) fn new_engine(data_dir: &Path, engines_dir: &Path, spec: &ModelSpec) -> Arc<LocalEngine> {
+    LocalEngine::new(local_engine::chain(data_dir, engines_dir, spec))
 }
 
 pub fn show_main(app: &AppHandle) {
@@ -133,7 +101,7 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     // A helper left behind by a force-quit goes first; then the fallback chain for this machine.
     local_engine::kill_stale(&data_dir);
     let engines_dir = app.path().resource_dir()?.join("engines");
-    let spec = machine::chosen_spec(&settings.lock().unwrap(), &engines_dir);
+    let spec = machine::chosen_spec(&settings.lock().unwrap());
     let local = new_engine(&data_dir, &engines_dir, spec);
     let slot = Arc::new(Mutex::new(local.clone()));
     let deps = Arc::new(Deps {
@@ -205,8 +173,6 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     });
 
     // The windows come after the state their pages call into ("create": false in tauri.conf.json).
-    // On Windows, building a webview pumps messages, so the settings page could load and call
-    // needs_setup before AppState existed, and stayed blank.
     for w in app.config().app.windows.clone() {
         tauri::WebviewWindowBuilder::from_config(app.handle(), &w)?.build()?;
     }
@@ -244,16 +210,10 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     // macOS tints a template icon to match a light or dark menu bar.
     #[cfg(target_os = "macos")]
     let tray = tray.icon(tauri::include_image!("icons/tray.png")).icon_as_template(true);
-    #[cfg(not(target_os = "macos"))]
-    let tray = match app.default_window_icon() {
-        Some(icon) => tray.icon(icon.clone()),
-        None => tray,
-    };
     tray.build(app)?;
 
-    // Windows has no Dock icon to reopen the window and hides new tray icons in the
-    // overflow, so the window shows on every launch there; on macOS only while setup is unfinished.
-    if !cfg!(target_os = "macos") || commands::setup_needed(&data_dir, &settings.lock().unwrap(), renamed).is_some() {
+    // The window shows on launch only while setup is unfinished.
+    if commands::setup_needed(&data_dir, &settings.lock().unwrap(), renamed).is_some() {
         show_main(app.handle());
     }
     Ok(())
@@ -269,11 +229,9 @@ pub fn run() {
         .setup(setup)
         .on_window_event(|w, e| {
             // Closing the settings window only hides it; Voozi keeps running in the tray.
-            if let WindowEvent::CloseRequested { api, .. } = e {
-                if w.label() == "main" {
-                    api.prevent_close();
-                    hide_main(w.app_handle());
-                }
+            if let WindowEvent::CloseRequested { api, .. } = e && w.label() == "main" {
+                api.prevent_close();
+                hide_main(w.app_handle());
             }
         })
         .invoke_handler(tauri::generate_handler![
@@ -343,4 +301,28 @@ pub fn run() {
             }
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn overlay_goes_bottom_center_of_monitor_under_cursor() {
+        let mons = [(0, 0, 3024, 1964, 2.0), (3024, 0, 1920, 1080, 1.0)];
+        // Retina screen: 240x48 logical is 480x96 physical, 80 logical above the bottom.
+        assert_eq!(overlay_position(&mons, (1679.0, 1420.0)), Some((1272.0, 1964.0 - 96.0 - 160.0)));
+        assert_eq!(overlay_position(&mons, (3500.0, 10.0)), Some((3024.0 + 840.0, 1080.0 - 48.0 - 80.0)));
+        // Cursor outside every monitor: use the first one.
+        assert_eq!(overlay_position(&mons, (-5.0, -5.0)), Some((1272.0, 1708.0)));
+        assert_eq!(overlay_position(&[], (0.0, 0.0)), None);
+    }
+
+    #[test]
+    fn windows_are_built_in_setup_after_the_state() {
+        let conf: serde_json::Value = serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
+        for w in conf["app"]["windows"].as_array().unwrap() {
+            assert_eq!(w["create"], false, "{}", w["label"]);
+        }
+    }
 }

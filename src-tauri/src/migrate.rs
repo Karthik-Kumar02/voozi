@@ -8,30 +8,15 @@ use voozi_core::store::{move_old_data_once, Move};
 pub const OLD_ID: &str = "io.github.karthik-kumar02.shabdly";
 pub const OLD_KEYRING_SERVICE: &str = "shabdly";
 
-/// True when a `ps -xo comm=` or `tasklist /FO CSV /NH` listing has the old app's process.
+/// True when a `ps -xo comm=` listing has the old app's process.
 fn lists_old_app(process_list: &str) -> bool {
-    process_list.lines().any(|line| {
-        // tasklist CSV lines start with a quote; ps paths may contain commas.
-        let line = line.trim();
-        let first = if line.starts_with('"') {
-            line.split(',').next().unwrap_or("").trim_matches('"')
-        } else {
-            line
-        };
-        let name = first.rsplit(['/', '\\']).next().unwrap_or("");
-        name.eq_ignore_ascii_case("shabdly") || name.eq_ignore_ascii_case("shabdly.exe")
-    })
+    process_list.lines().any(|line| line.trim().rsplit('/').next().is_some_and(|n| n.eq_ignore_ascii_case("shabdly")))
 }
 
 fn old_app_running() -> bool {
     #[cfg(target_os = "macos")]
     let out = run(Path::new("/bin/ps"), &["-xo", "comm="]);
-    #[cfg(windows)]
-    let out = run(
-        Path::new("tasklist"),
-        &["/FI", "IMAGENAME eq shabdly.exe", "/FO", "CSV", "/NH"],
-    );
-    #[cfg(not(any(target_os = "macos", windows)))]
+    #[cfg(not(target_os = "macos"))]
     let out: Option<String> = None;
     out.is_some_and(|o| lists_old_app(&o))
 }
@@ -67,15 +52,7 @@ fn alert(message: &str) {
             ],
         );
     }
-    #[cfg(windows)]
-    {
-        use windows_sys::Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_ICONWARNING, MB_OK};
-        let wide = |s: &str| s.encode_utf16().chain(Some(0)).collect::<Vec<u16>>();
-        let (text, title) = (wide(message), wide("Voozi"));
-        // SAFETY: both buffers are NUL-terminated UTF-16 and outlive the call; no owner window.
-        unsafe { MessageBoxW(std::ptr::null_mut(), text.as_ptr(), title.as_ptr(), MB_OK | MB_ICONWARNING) };
-    }
-    #[cfg(not(any(target_os = "macos", windows)))]
+    #[cfg(not(target_os = "macos"))]
     eprintln!("{message}");
 }
 
@@ -109,17 +86,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn lists_old_app_on_mac_and_windows() {
+    fn lists_old_app_on_mac() {
         assert!(lists_old_app("/usr/sbin/cfprefsd\n/Applications/Shabdly.app/Contents/MacOS/shabdly\n"));
         assert!(lists_old_app("/Users/a,b/Shabdly.app/Contents/MacOS/shabdly\n"));
-        assert!(lists_old_app("\"shabdly.exe\",\"4242\",\"Console\",\"1\",\"80,000 K\"\r\n"));
-        assert!(lists_old_app("\"Shabdly.exe\",\"4242\",\"Console\",\"1\",\"80,000 K\"\r\n"));
     }
 
     #[test]
     fn lists_old_app_ignores_others() {
         assert!(!lists_old_app("/Applications/Voozi.app/Contents/MacOS/voozi\n/x/engines/mac/shabdly-engine\n"));
-        assert!(!lists_old_app("INFO: No tasks are running which match the specified criteria.\r\n"));
         assert!(!lists_old_app(""));
     }
 

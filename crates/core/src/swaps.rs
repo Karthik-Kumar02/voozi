@@ -52,7 +52,7 @@ fn swap(text: &str, dict: &Dictionary, expand_snippets: bool) -> (String, Vec<St
         }
     }
     patterns.retain(|p| !p.form.is_empty());
-    patterns.sort_by(|a, b| b.form.len().cmp(&a.form.len()));
+    patterns.sort_by_key(|a| std::cmp::Reverse(a.form.len()));
 
     let chars: Vec<char> = text.chars().collect();
     let low: Vec<char> = chars.iter().copied().map(lower).collect();

@@ -18,11 +18,8 @@ pub fn observe(
     let start = Instant::now();
     let read = || platform.focused_field().filter(|f| f.element_id == element_id && !f.value.is_empty()).map(|f| f.value);
     let mut last = None;
-    loop {
-        match read() {
-            Some(v) => last = Some(v),
-            None => break,
-        }
+    while let Some(v) = read() {
+        last = Some(v);
         if cancel.load(Ordering::SeqCst) || start.elapsed() >= max {
             break;
         }
