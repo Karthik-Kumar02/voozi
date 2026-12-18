@@ -34,7 +34,14 @@ type LearnEvent = { kind: string; word: string; heard: string };
 export const isMac = navigator.userAgent.includes("Mac");
 // Only macOS has the sidebar window material; elsewhere the sidebar is solid.
 document.documentElement.classList.toggle("mac", isMac);
-export const HOTKEYS = ["Fn", "RightAlt", "RightCmd", "RightCtrl", "F13"];
+export const HOTKEYS: [string, string][] = [
+  ["Fn", "Fn (Globe)"],
+  ["RightAlt", "Right Option"],
+  ["RightCmd", "Right Command"],
+  ["RightCtrl", "Right Control"],
+  ["F13", "F13"],
+];
+export const keyLabel = (k: string) => HOTKEYS.find(([v]) => v === k)?.[1] ?? k;
 export const LANGUAGES: [Settings["language"], string][] = [
   ["auto", "Auto (English stays English, Hindi as Hinglish)"],
   ["english", "English"],
@@ -229,7 +236,7 @@ async function renderSettings(root: HTMLElement) {
   root.innerHTML = `
     <h2 class="grp">Dictation</h2>
     <div class="card">
-      <label class="r"><span>Dictation key</span><select id="hotkey">${options(HOTKEYS.map((k) => [k, k] as [string, string]), s.hotkey)}</select></label>
+      <label class="r"><span>Dictation key</span><select id="hotkey">${options(HOTKEYS, s.hotkey)}</select></label>
       <label class="r"><span>Language</span><select id="language">${options(LANGUAGES, s.language)}</select></label>
       <label class="r"><span>Microphone</span><select id="mic">${options(micOptions(mics, s.mic), s.mic ?? "")}</select></label>
     </div>
@@ -492,7 +499,7 @@ const ICONS: Record<Tab, string> = {
 
 async function showHotkey() {
   const el = document.getElementById("hk");
-  if (el) el.textContent = (await invoke<Settings>("get_settings")).hotkey;
+  if (el) el.textContent = keyLabel((await invoke<Settings>("get_settings")).hotkey);
 }
 
 export function renderApp() {

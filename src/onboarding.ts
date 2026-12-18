@@ -3,7 +3,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { openUrl } from "@tauri-apps/plugin-opener";
-import { HOTKEYS, LANGUAGES, type Settings, esc, isMac, options } from "./main";
+import { HOTKEYS, LANGUAGES, keyLabel, type Settings, esc, isMac, options } from "./main";
 import { SPRING, SPRING_MS, enter } from "./motion";
 
 type Step = (card: HTMLElement, next: () => void) => Promise<void> | void;
@@ -264,9 +264,9 @@ const practice: Step = async (card, next) => {
   };
   card.innerHTML = `
     <h2>Try it</h2>
-    <label>Dictation key<select id="hotkey">${options(HOTKEYS.map((k) => [k, k] as [string, string]), s.hotkey)}</select></label>
+    <label>Dictation key<select id="hotkey">${options(HOTKEYS, s.hotkey)}</select></label>
     <label>Language<select id="language">${options(LANGUAGES, s.language)}</select></label>
-    <p><strong id="say">Hold ${esc(s.hotkey)} and say hello</strong></p>
+    <p><strong id="say">Hold ${esc(keyLabel(s.hotkey))} and say hello</strong></p>
     <textarea class="practice" placeholder="Your words appear here"></textarea>
     <div id="health" class="status"></div>
     <div id="globe" class="status bad"></div>
@@ -294,7 +294,7 @@ const practice: Step = async (card, next) => {
   card.querySelector("#hotkey")!.addEventListener("change", async (ev) => {
     const hotkey = (ev.target as HTMLSelectElement).value;
     await save({ hotkey });
-    card.querySelector("#say")!.textContent = `Hold ${hotkey} and say hello`;
+    card.querySelector("#say")!.textContent = `Hold ${keyLabel(hotkey)} and say hello`;
     watch();
   });
   card.querySelector("#language")!.addEventListener("change", (ev) => save({ language: (ev.target as HTMLSelectElement).value as Settings["language"] }));
