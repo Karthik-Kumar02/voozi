@@ -298,7 +298,8 @@ fn run(
     // The missing-mic notice of the recording in progress, shown when it ends.
     let mut notice: Option<String> = None;
     // The observation of the previous dictation: its cancel flag and Enter line.
-    let watching: Arc<Mutex<Option<(Arc<AtomicBool>, Sender<()>)>>> = Default::default();
+    type Watching = Arc<Mutex<Option<(Arc<AtomicBool>, Sender<()>)>>>;
+    let watching: Watching = Default::default();
     // One dictation is processed at a time, in order.
     let pipeline = Arc::new(tokio::sync::Mutex::new(()));
     // Counts recordings started; a dictation that finishes after a newer one began skips observing.

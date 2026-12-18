@@ -47,10 +47,8 @@ pub fn backup_v1_once(dir: &Path) {
         .ok()
         .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
         .is_some_and(|v| v.get("local_engine").is_some());
-    if !backup.exists() && !v2 {
-        if let Err(e) = std::fs::copy(&settings, &backup) {
-            eprintln!("settings backup: {e}");
-        }
+    if !backup.exists() && !v2 && let Err(e) = std::fs::copy(&settings, &backup) {
+        eprintln!("settings backup: {e}");
     }
 }
 

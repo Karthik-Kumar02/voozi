@@ -36,30 +36,6 @@ const OVERLAY_BOTTOM_GAP: f64 = 80.0;
 /// A monitor as (x, y, width, height, scale), all in physical pixels.
 type MonitorRect = (i32, i32, u32, u32, f64);
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn overlay_goes_bottom_center_of_monitor_under_cursor() {
-        let mons = [(0, 0, 3024, 1964, 2.0), (3024, 0, 1920, 1080, 1.0)];
-        // Retina screen: 240x48 logical is 480x96 physical, 80 logical above the bottom.
-        assert_eq!(overlay_position(&mons, (1679.0, 1420.0)), Some((1272.0, 1964.0 - 96.0 - 160.0)));
-        assert_eq!(overlay_position(&mons, (3500.0, 10.0)), Some((3024.0 + 840.0, 1080.0 - 48.0 - 80.0)));
-        // Cursor outside every monitor: use the first one.
-        assert_eq!(overlay_position(&mons, (-5.0, -5.0)), Some((1272.0, 1708.0)));
-        assert_eq!(overlay_position(&[], (0.0, 0.0)), None);
-    }
-
-    #[test]
-    fn windows_are_built_in_setup_after_the_state() {
-        let conf: serde_json::Value = serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
-        for w in conf["app"]["windows"].as_array().unwrap() {
-            assert_eq!(w["create"], false, "{}", w["label"]);
-        }
-    }
-}
-
 /// Bottom center of the monitor under the cursor (physical pixels), 80 px
 /// above its bottom edge; the first monitor when the cursor is on none.
 fn overlay_position(monitors: &[MonitorRect], cursor: (f64, f64)) -> Option<(f64, f64)> {
@@ -261,11 +237,9 @@ pub fn run() {
         .setup(setup)
         .on_window_event(|w, e| {
             // Closing the settings window only hides it; Voozi keeps running in the tray.
-            if let WindowEvent::CloseRequested { api, .. } = e {
-                if w.label() == "main" {
-                    api.prevent_close();
-                    hide_main(w.app_handle());
-                }
+            if let WindowEvent::CloseRequested { api, .. } = e && w.label() == "main" {
+                api.prevent_close();
+                hide_main(w.app_handle());
             }
         })
         .invoke_handler(tauri::generate_handler![
@@ -335,4 +309,28 @@ pub fn run() {
             }
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn overlay_goes_bottom_center_of_monitor_under_cursor() {
+        let mons = [(0, 0, 3024, 1964, 2.0), (3024, 0, 1920, 1080, 1.0)];
+        // Retina screen: 240x48 logical is 480x96 physical, 80 logical above the bottom.
+        assert_eq!(overlay_position(&mons, (1679.0, 1420.0)), Some((1272.0, 1964.0 - 96.0 - 160.0)));
+        assert_eq!(overlay_position(&mons, (3500.0, 10.0)), Some((3024.0 + 840.0, 1080.0 - 48.0 - 80.0)));
+        // Cursor outside every monitor: use the first one.
+        assert_eq!(overlay_position(&mons, (-5.0, -5.0)), Some((1272.0, 1708.0)));
+        assert_eq!(overlay_position(&[], (0.0, 0.0)), None);
+    }
+
+    #[test]
+    fn windows_are_built_in_setup_after_the_state() {
+        let conf: serde_json::Value = serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
+        for w in conf["app"]["windows"].as_array().unwrap() {
+            assert_eq!(w["create"], false, "{}", w["label"]);
+        }
+    }
 }
