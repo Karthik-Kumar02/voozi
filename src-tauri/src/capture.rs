@@ -193,9 +193,10 @@ impl Recorder {
         match next_step(&self.invalid, &mut self.reopens) {
             Step::Idle => {}
             Step::Reopen => {
+                // Drop the old stream first so no late callback adds old-format samples after the take.
+                self.stream = None;
                 let old = std::mem::take(&mut *self.buf.lock().unwrap());
                 self.earlier.extend(voozi_core::audio::to_16k_mono(&old, self.channels, self.rate));
-                self.stream = None;
                 if let Err(e) = self.open() {
                     eprintln!("microphone reopen failed: {e}");
                     self.lost();
