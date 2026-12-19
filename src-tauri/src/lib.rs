@@ -30,7 +30,7 @@ use tauri::tray::TrayIconBuilder;
 use tauri::{AppHandle, Emitter, LogicalSize, Manager, PhysicalPosition, RunEvent, WindowEvent};
 
 const OVERLAY_W: f64 = 240.0;
-pub(crate) const OVERLAY_H: f64 = 48.0;
+pub(crate) const OVERLAY_H: f64 = 80.0;
 const OVERLAY_BOTTOM_GAP: f64 = 80.0;
 
 /// A monitor as (x, y, width, height, scale), all in physical pixels.
@@ -337,18 +337,18 @@ mod tests {
     #[test]
     fn overlay_goes_bottom_center_of_monitor_under_cursor() {
         let mons = [(0, 0, 3024, 1964, 2.0), (3024, 0, 1920, 1080, 1.0)];
-        // Retina screen: 240x48 logical is 480x96 physical, 80 logical above the bottom.
-        assert_eq!(overlay_position(&mons, (1679.0, 1420.0)), Some((1272.0, 1964.0 - 96.0 - 160.0)));
-        assert_eq!(overlay_position(&mons, (3500.0, 10.0)), Some((3024.0 + 840.0, 1080.0 - 48.0 - 80.0)));
+        // Retina screen: 240x80 logical is 480x160 physical, 80 logical above the bottom.
+        assert_eq!(overlay_position(&mons, (1679.0, 1420.0)), Some((1272.0, 1964.0 - 160.0 - 160.0)));
+        assert_eq!(overlay_position(&mons, (3500.0, 10.0)), Some((3024.0 + 840.0, 1080.0 - 80.0 - 80.0)));
         // Cursor outside every monitor: use the first one.
-        assert_eq!(overlay_position(&mons, (-5.0, -5.0)), Some((1272.0, 1708.0)));
+        assert_eq!(overlay_position(&mons, (-5.0, -5.0)), Some((1272.0, 1644.0)));
         assert_eq!(overlay_position(&[], (0.0, 0.0)), None);
     }
 
     #[test]
     fn pill_frame_keeps_the_pill_centred_on_the_anchor() {
         assert_eq!(pill_frame((1000.0, 500.0), (56.0, 20.0), 2.0), (944.0, 480.0));
-        assert_eq!(pill_frame((1000.0, 500.0), (240.0, 48.0), 1.0), (880.0, 476.0));
+        assert_eq!(pill_frame((1000.0, 500.0), (240.0, 80.0), 1.0), (880.0, 460.0));
     }
 
     #[test]

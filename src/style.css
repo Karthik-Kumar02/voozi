@@ -287,8 +287,8 @@ input[type="checkbox"]:focus-visible { outline: none; box-shadow: 0 0 0 1px var(
 .card .link:hover:not(:disabled) { color: var(--fg); text-decoration: underline; }
 .practice { display: block; width: 100%; min-height: 90px; margin: 8px 0; border-radius: 10px; resize: vertical; }
 
-/* Overlay: a small ink bead centred in the transparent window. The window can't blur
-   the desktop, so the glass is tint, a hairline rim and a top sheen. */
+/* Overlay: a 40 px ink pill centred in the transparent window. Solid by default (the shadow
+   lives in the window's spare room); with glass-pill the window itself is the material. */
 .overlay-body, .overlay-body #app { background: transparent; margin: 0; padding: 0; overflow: hidden; }
 html:has(.overlay-body) { background: transparent; }
 .pill {
@@ -297,25 +297,36 @@ html:has(.overlay-body) { background: transparent; }
   margin: auto;
   width: fit-content;
   max-width: calc(100% - 8px);
-  height: 20px;
+  height: 40px;
   min-width: 56px;
   display: flex;
   align-items: center;
   justify-content: center;
   gap: 10px;
-  padding: 0 10px;
+  padding: 0 16px;
   border-radius: 999px;
   background: rgba(36, 36, 38, 0.94);
   box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.16), 0 6px 18px rgba(0, 0, 0, 0.3);
   color: #f2f2f2;
-  font-size: 11.5px;
+  font-size: 13px;
   font-weight: 500;
   white-space: nowrap;
   overflow: hidden;
-  animation: pillin 0.2s cubic-bezier(0.2, 0.8, 0.2, 1);
 }
-.pill.toast, .pill.notice { height: 26px; padding: 0 12px; }
-.pill::before { content: ""; position: absolute; inset: 0; border-radius: inherit; background: linear-gradient(180deg, rgba(255, 255, 255, 0.12), transparent 50%); pointer-events: none; }
+.glass-pill .pill {
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  margin: 0;
+  background: rgba(36, 36, 38, 0.35);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.16);
+}
+@media (prefers-reduced-transparency: reduce) {
+  .glass-pill .pill { background: rgba(36, 36, 38, 0.94); }
+}
+.pill canvas { display: block; flex: none; width: 54px; height: 40px; }
+.pill canvas[hidden] { display: none; }
 .pill .text { overflow: hidden; text-overflow: ellipsis; }
 .pill button, .pill button:hover:not(:disabled) {
   background: none;
@@ -327,14 +338,6 @@ html:has(.overlay-body) { background: transparent; }
   font-weight: 600;
 }
 .pill button:hover:not(:disabled) { color: #f2f2f2; }
-.bars { display: flex; gap: 2.5px; align-items: center; height: 10px; }
-.bar { width: 2.5px; height: 10px; border-radius: 2px; background: #d9b46c; transition: transform 0.12s ease-out; }
-.dots { display: flex; gap: 3.5px; }
-.dots i { width: 3.5px; height: 3.5px; border-radius: 50%; background: #f2f2f2; animation: pulse 0.9s ease-in-out infinite alternate; }
-.dots i:nth-child(2) { animation-delay: 0.15s; }
-.dots i:nth-child(3) { animation-delay: 0.3s; }
-@keyframes pillin { from { opacity: 0; transform: scale(0.9); } }
-@keyframes pulse { to { opacity: 0.3; } }
 /* Increase Contrast: firmer edges and secondary text. */
 @media (prefers-contrast: more) {
   :root { --line: rgba(0, 0, 0, 0.3); --muted: #3a3a3c; }
@@ -354,6 +357,5 @@ html:has(.overlay-body) { background: transparent; }
   :root { --side: #1c1c1e; --sel: #2c2c2e; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .pill, .dots i { animation: none; }
   .progress > div { transition: none; }
 }
