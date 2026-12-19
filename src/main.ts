@@ -2,7 +2,8 @@
 // itself from the backend after every change.
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { collapse, enter, flip, leave } from "./motion";
+import { collapse, drive, enter, flip, leave, reduceMotion, springsOf } from "./motion";
+import { Spring } from "./spring";
 import { type MicList, loadMics, micOptions } from "./mics";
 import { GLOBE_WARNING, type ModelsStatus, gb, progressBar, startOnboarding } from "./onboarding";
 
@@ -514,28 +515,64 @@ export function renderApp() {
         .join("")}</nav>
       <p class="foot" data-tauri-drag-region>Hold <kbd id="hk"></kbd> to dictate<em>Words that learn you.</em></p>
     </aside>
-    <main>
+    <main><div class="page">
       <header data-tauri-drag-region><h1>${current}</h1></header>
       <div id="banner"></div>
       <div id="panel"></div>
-    </main>`;
+    </div></main>`;
   showHotkey();
   app.querySelectorAll<HTMLButtonElement>(".tab").forEach((b) => b.addEventListener("click", () => switchTab(b.dataset.tab as Tab)));
-  moveIndicator();
-  requestAnimationFrame(() => app.querySelector("nav")!.classList.add("ready"));
+  moveIndicator(true);
   enter(app.querySelector("main"), 8);
   renderers[current](document.getElementById("panel")!);
   offerBuiltin();
 }
 
-// Slide the selection highlight onto the current tab.
-function moveIndicator() {
+// The selection highlight rides one spring; the first placement snaps.
+const indicator = new Spring(0, 0.32, 1);
+function moveIndicator(snap = false) {
   const tab = app.querySelector<HTMLElement>(".tab.active")!;
-  app.querySelector<HTMLElement>(".indicator")!.style.transform = `translateY(${tab.offsetTop}px)`;
+  const el = app.querySelector<HTMLElement>(".indicator")!;
+  const place = (y: number) => (el.style.transform = `translateY(${y}px)`);
+  if (snap) {
+    indicator.snap(tab.offsetTop);
+    place(indicator.x);
+  } else drive(indicator.to(tab.offsetTop), place);
+}
+
+// Opacity, lift and blur of a page or its ghost; reduced motion keeps only the opacity.
+function paintPage(el: HTMLElement) {
+  const { o, y } = springsOf(el);
+  const op = Math.min(1, Math.max(0, o.x));
+  el.style.opacity = op >= 0.999 ? "" : String(op);
+  el.style.transform = reduceMotion.matches || Math.abs(y.x) < 0.01 ? "" : `translateY(${y.x}px)`;
+  el.style.filter = reduceMotion.matches || op >= 0.999 ? "" : `blur(${(1 - op) * 4}px)`;
+}
+
+// Copy the page as it is into a ghost that fades away in the direction it leaves, from its current motion.
+function ghostOf(page: HTMLElement, dir: number) {
+  const g = page.cloneNode(true) as HTMLElement;
+  g.removeAttribute("id");
+  g.querySelectorAll("[id]").forEach((n) => n.removeAttribute("id"));
+  g.classList.add("ghost");
+  g.setAttribute("aria-hidden", "true");
+  g.setAttribute("inert", "");
+  const main = page.parentElement!;
+  Object.assign(g.style, { top: `${page.offsetTop - main.scrollTop}px`, left: `${page.offsetLeft}px`, width: `${page.offsetWidth}px` });
+  main.append(g);
+  const from = springsOf(page);
+  const to = springsOf(g);
+  for (const k of ["o", "y"] as const) Object.assign(to[k], { x: from[k].x, v: from[k].v });
+  to.o.to(0, 0.28);
+  to.y.to(-dir * 10, 0.38);
+  paintPage(g);
+  drive(to.y, () => paintPage(g));
+  drive(to.o, () => paintPage(g), () => g.remove());
 }
 
 async function switchTab(t: Tab) {
   if (t === current) return;
+  const dir = Math.sign(tabs.indexOf(t) - tabs.indexOf(current));
   current = t;
   app.querySelectorAll<HTMLButtonElement>(".tab").forEach((b) => {
     const on = b.dataset.tab === t;
@@ -544,10 +581,25 @@ async function switchTab(t: Tab) {
   });
   moveIndicator();
   const main = app.querySelector("main")!;
+  const page = main.querySelector<HTMLElement>(".page")!;
+  ghostOf(page, dir);
+  // Hide the old content under the ghost while the new page renders.
+  const p = springsOf(page);
+  p.o.snap(0);
+  p.y.snap(reduceMotion.matches ? 0 : dir * 14);
+  paintPage(page);
   main.scrollTop = 0;
   main.querySelector("h1")!.textContent = t;
-  await renderers[t](document.getElementById("panel")!);
-  if (current === t) enter(main, 8);
+  try {
+    await renderers[t](document.getElementById("panel")!);
+  } finally {
+    if (current === t) {
+      p.o.to(1, 0.28);
+      p.y.to(0, 0.38);
+      drive(p.y, () => paintPage(page));
+      drive(p.o, () => paintPage(page));
+    }
+  }
 }
 
 // Refresh lists when the window comes back from the tray.

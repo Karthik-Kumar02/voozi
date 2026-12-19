@@ -75,7 +75,6 @@ html, body { margin: 0; height: 100%; background: transparent; }
 .sidebar nav { position: relative; display: flex; flex-direction: column; gap: 2px; }
 /* One highlight that slides between tabs. */
 .indicator { position: absolute; top: 0; left: 0; right: 0; height: 30px; border-radius: 8px; background: var(--sel); box-shadow: 0 0.5px 1.5px rgba(0, 0, 0, 0.1); pointer-events: none; }
-nav.ready .indicator { transition: transform var(--spring-dur) var(--spring); }
 .sidebar .tab {
   display: flex;
   align-items: center;
@@ -101,8 +100,9 @@ kbd { font: 600 11px -apple-system, BlinkMacSystemFont, system-ui, sans-serif; p
 kbd:empty { display: none; }
 
 /* Content. */
-main { flex: 1; min-width: 0; overflow-y: auto; padding: 40px 32px 28px; background: var(--content); }
-main > header { margin: 0 4px 6px; }
+main { position: relative; flex: 1; min-width: 0; overflow-y: auto; padding: 40px 32px 28px; background: var(--content); }
+main > .page > header { margin: 0 4px 6px; }
+.ghost { position: absolute; pointer-events: none; }
 h1, h2 { font-family: var(--serif); font-weight: 500; letter-spacing: 0.005em; }
 h1 { margin: 0; font-size: 28px; }
 h2 { margin: 0 0 10px; font-size: 22px; }
@@ -345,6 +345,6 @@ html:has(.overlay-body) { background: transparent; }
 }
 @media (prefers-reduced-motion: reduce) {
   .pill, .dots i { animation: none; }
-  nav.ready .indicator, input[type="checkbox"]::after, .progress > div { transition: none; }
+  input[type="checkbox"]::after, .progress > div { transition: none; }
   button:active:not(:disabled), .filebtn:active { transform: none; }
 }
