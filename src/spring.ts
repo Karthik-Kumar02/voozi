@@ -40,3 +40,8 @@ export class Spring {
     return Math.abs(this.x - this.target) < 0.001 && Math.abs(this.v) < 0.01;
   }
 }
+
+/** Reduced-motion stand-in for a spring: an exponential ease that never overshoots. */
+export function reducedStep(x: number, target: number, dt: number): number {
+  return x + (target - x) * Math.min(1, dt * 14);
+}
