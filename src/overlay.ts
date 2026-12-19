@@ -7,6 +7,15 @@ import { SPRING, SPRING_MS, enter } from "./motion";
 type OverlayState = { state: "recording" | "processing" | "warming" | "error" | "hidden"; level?: number; message?: string | null };
 type LearnEvent = { kind: "added" | "heard_added" | "hint_only" | "promoted"; word: string; heard: string };
 
+// glass-pill on <html> means the pill sits on native glass; without it the pill is solid.
+type Glass = { pill: boolean; sidebar: boolean };
+const setGlass = (g: Glass) => {
+  document.documentElement.classList.toggle("glass-side", g.sidebar);
+  document.documentElement.classList.toggle("glass-pill", g.pill);
+};
+invoke<Glass>("get_glass").then(setGlass, () => {});
+listen<Glass>("glass-changed", ({ payload }) => setGlass(payload));
+
 const pill = document.getElementById("pill")!;
 const BARS = 5;
 const DOTS = `<span class="dots"><i></i><i></i><i></i></span>`;

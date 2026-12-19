@@ -3,6 +3,7 @@ pub mod commands;
 pub mod dictation;
 pub mod engine;
 pub mod gesture;
+pub mod glass;
 pub mod hotkey;
 pub mod local_engine;
 pub mod machine;
@@ -29,7 +30,7 @@ use tauri::tray::TrayIconBuilder;
 use tauri::{AppHandle, Emitter, LogicalSize, Manager, PhysicalPosition, RunEvent, WindowEvent};
 
 const OVERLAY_W: f64 = 240.0;
-const OVERLAY_H: f64 = 48.0;
+pub(crate) const OVERLAY_H: f64 = 48.0;
 const OVERLAY_BOTTOM_GAP: f64 = 80.0;
 
 /// A monitor as (x, y, width, height, scale), all in physical pixels.
@@ -60,7 +61,7 @@ pub struct OverlayAnchor(pub Mutex<(f64, f64)>);
 /// Move the overlay to the screen the user is working on. Tauri's
 /// monitor_from_point expects logical points on macOS while cursor_position is
 /// physical, so the monitor is matched here instead.
-fn place_overlay(app: &AppHandle) {
+pub(crate) fn place_overlay(app: &AppHandle) {
     let Some(w) = app.get_webview_window("overlay") else { return };
     let Ok(monitors) = app.available_monitors() else { return };
     let rects: Vec<MonitorRect> = monitors
@@ -189,6 +190,7 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     });
 
     app.manage(OverlayAnchor(Mutex::new((0.0, 0.0))));
+    app.manage(glass::GlassState::default());
 
     // The windows come after the state their pages call into ("create": false in tauri.conf.json).
     for w in app.config().app.windows.clone() {
@@ -200,6 +202,7 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         place_overlay(app.handle());
         let _ = o.show();
     }
+    glass::refresh(app.handle());
 
     // Standard macOS app menu plus Settings… (Cmd+,), which opens the main window.
     #[cfg(target_os = "macos")]
@@ -251,6 +254,10 @@ pub fn run() {
                 api.prevent_close();
                 hide_main(w.app_handle());
             }
+            // Reduce Transparency or the appearance may have changed; refresh is a no-op when not.
+            if matches!(e, WindowEvent::ThemeChanged(_)) || (matches!(e, WindowEvent::Focused(true)) && w.label() == "main") {
+                glass::refresh(w.app_handle());
+            }
         })
         .invoke_handler(tauri::generate_handler![
             commands::get_settings,
@@ -269,6 +276,7 @@ pub fn run() {
             commands::set_api_key,
             commands::has_api_key,
             commands::reinsert,
+            commands::get_glass,
             commands::overlay_interactive,
             commands::overlay_frame,
             commands::needs_setup,

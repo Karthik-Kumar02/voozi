@@ -210,6 +210,11 @@ pub async fn reinsert(app: AppHandle, state: State<'_, AppState>, text: String) 
 
 /// The overlay ignores the mouse except while a toast with Undo is showing.
 #[tauri::command]
+pub fn get_glass() -> crate::glass::Glass {
+    crate::glass::current()
+}
+
+#[tauri::command]
 pub fn overlay_interactive(app: AppHandle, on: bool) {
     if let Some(w) = app.get_webview_window("overlay") {
         let _ = w.set_ignore_cursor_events(!on);
@@ -217,7 +222,21 @@ pub fn overlay_interactive(app: AppHandle, on: bool) {
 }
 
 /// Last window effect radius applied by `overlay_frame` (-1: none yet).
-static OVERLAY_RADIUS: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(-1);
+pub(crate) static OVERLAY_RADIUS: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(-1);
+
+/// Set the overlay's NSWindow alpha (main thread).
+pub(crate) fn set_overlay_alpha(w: &tauri::WebviewWindow, alpha: f64) {
+    #[cfg(target_os = "macos")]
+    {
+        let win = w.clone();
+        let _ = w.run_on_main_thread(move || {
+            if let Ok(ptr) = win.ns_window() {
+                // SAFETY: ns_window is this window's live NSWindow, and we are on the main thread.
+                unsafe { &*(ptr as *const objc2_app_kit::NSWindow) }.setAlphaValue(alpha.clamp(0.0, 1.0));
+            }
+        });
+    }
+}
 
 /// Size the overlay window to the pill (logical `width` x `height`), keep it centred on its
 /// anchor, set the window alpha, and re-apply the frosted effect when its corner radius
@@ -233,16 +252,7 @@ pub fn overlay_frame(app: AppHandle, width: f64, height: f64, alpha: f64) {
         let (x, y) = crate::pill_frame(anchor, (width, height), scale);
         let _ = w.set_position(tauri::PhysicalPosition::new(x, y));
     }
-    #[cfg(target_os = "macos")]
-    {
-        let win = w.clone();
-        let _ = w.run_on_main_thread(move || {
-            if let Ok(ptr) = win.ns_window() {
-                // SAFETY: ns_window is this window's live NSWindow, and we are on the main thread.
-                unsafe { &*(ptr as *const objc2_app_kit::NSWindow) }.setAlphaValue(alpha.clamp(0.0, 1.0));
-            }
-        });
-    }
+    set_overlay_alpha(&w, alpha);
     let radius = (height / 2.0).round();
     if OVERLAY_RADIUS.swap(radius as i64, Ordering::Relaxed) != radius as i64 {
         use tauri::window::{Effect, EffectsBuilder};

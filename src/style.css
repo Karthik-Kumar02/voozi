@@ -68,7 +68,7 @@
 /* The window is transparent so the native sidebar material shows through. */
 html, body { margin: 0; height: 100%; background: transparent; }
 /* No material elsewhere: a solid page, so a blank one is never see-through. */
-:root:not(.mac) body:not(.overlay-body) { background: var(--content); }
+:root:not(.glass-side) body:not(.overlay-body) { background: var(--content); }
 .startup-error { margin: 48px 24px; }
 #app { display: flex; height: 100vh; }
 
@@ -342,13 +342,13 @@ html:has(.overlay-body) { background: transparent; }
 @media (prefers-contrast: more) and (prefers-color-scheme: dark) {
   :root { --line: rgba(255, 255, 255, 0.3); --muted: #d1d1d6; }
 }
-/* Reduce Transparency (macOS makes the material opaque) and non-Mac windows (no material): solid sidebar. */
-:root:not(.mac) { --side: #ebebe9; --sel: #ffffff; }
+/* No glass (before the backend answers, or Reduce Transparency): solid sidebar. */
+:root:not(.glass-side) { --side: #ebebe9; --sel: #ffffff; }
 @media (prefers-reduced-transparency: reduce) {
   :root { --side: #ebebe9; --sel: #ffffff; }
 }
 @media (prefers-color-scheme: dark) {
-  :root:not(.mac) { --side: #1c1c1e; --sel: #2c2c2e; }
+  :root:not(.glass-side) { --side: #1c1c1e; --sel: #2c2c2e; }
 }
 @media (prefers-reduced-transparency: reduce) and (prefers-color-scheme: dark) {
   :root { --side: #1c1c1e; --sel: #2c2c2e; }

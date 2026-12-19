@@ -33,8 +33,16 @@ type HistoryItem = { at_ms: number; raw: string; cleaned: string; final_text: st
 type LearnEvent = { kind: string; word: string; heard: string };
 
 export const isMac = navigator.userAgent.includes("Mac");
-// Only macOS has the sidebar window material; elsewhere the sidebar is solid.
-document.documentElement.classList.toggle("mac", isMac);
+// The sidebar material and the pill glass follow the backend's `glass-changed`; the sidebar
+// material is on from the first paint on a Mac so it never flashes solid.
+type Glass = { pill: boolean; sidebar: boolean };
+const setGlass = (g: Glass) => {
+  document.documentElement.classList.toggle("glass-side", g.sidebar);
+  document.documentElement.classList.toggle("glass-pill", g.pill);
+};
+if (isMac) document.documentElement.classList.add("glass-side");
+invoke<Glass>("get_glass").then(setGlass, () => {});
+listen<Glass>("glass-changed", ({ payload }) => setGlass(payload));
 export const HOTKEYS: [string, string][] = [
   ["Fn", "Fn (Globe)"],
   ["RightAlt", "Right Option"],
