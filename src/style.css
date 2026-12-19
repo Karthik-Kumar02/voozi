@@ -13,6 +13,8 @@
   --gold: #a87a33;
   --gold-text: #8a6224;
   --bad: #b42335;
+  --ink: rgba(28, 28, 30, 0.86);
+  --ink-fg: #ffffff;
   --chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%236e6e73' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
   /* Critically damped spring (response 0.4 s), sampled; older WebKit falls back to the curve. */
   --spring: cubic-bezier(0.2, 0.8, 0.2, 1);
@@ -37,6 +39,8 @@
     --gold: #d9b46c;
     --gold-text: #e2c17f;
     --bad: #ff8f9c;
+    --ink: rgba(242, 242, 242, 0.88);
+    --ink-fg: #161617;
     --chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%23a1a1a6' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
   }
 }
@@ -119,7 +123,7 @@ h2.grp { margin: 20px 4px 6px; font: 600 11px/1.4 -apple-system, BlinkMacSystemF
 #eng .eline .status { margin: 8px 0 0; }
 /* Upgrade offer above the page. */
 #banner:empty { display: none; }
-.banner { padding: 14px 16px; margin: 6px 0 18px; box-shadow: 0 0 0 0.5px var(--gold), 0 1px 2px rgba(0, 0, 0, 0.04); }
+.banner { padding: 14px 16px; margin: 6px 0 18px; box-shadow: 0 0 0 0.5px var(--line), 0 1px 2px rgba(0, 0, 0, 0.04); }
 .banner .status { margin: 10px 0 0; }
 .r > span:first-child small { display: block; max-width: 220px; color: var(--muted); font-size: 11.5px; }
 .r select { width: 250px; margin: 0; }
@@ -143,24 +147,49 @@ select, input:not([type="checkbox"]), textarea, button, .filebtn {
 }
 select { -webkit-appearance: none; appearance: none; padding-right: 28px; background-image: var(--chevron); background-repeat: no-repeat; background-position: right 10px center; background-size: 9px 5.5px; }
 input::placeholder, textarea::placeholder { color: var(--muted); opacity: 0.8; }
+button, .filebtn { padding: 5px 12px; font-weight: 500; cursor: pointer; }
+/* Glass buttons: a translucent card with a hairline top highlight. */
+button, .filebtn {
+  background: color-mix(in srgb, var(--card) 72%, transparent);
+  -webkit-backdrop-filter: blur(12px) saturate(1.4);
+  backdrop-filter: blur(12px) saturate(1.4);
+  border: 0.5px solid var(--line);
+  box-shadow: inset 0 0.5px 0 rgba(255, 255, 255, 0.5);
+}
+@media (prefers-color-scheme: dark) {
+  button, .filebtn { box-shadow: inset 0 0.5px 0 rgba(255, 255, 255, 0.12); }
+}
+@supports (corner-shape: squircle) {
+  button, .filebtn { corner-shape: squircle; border-radius: 12px; }
+}
+button:hover:not(:disabled), .filebtn:hover { border-color: color-mix(in srgb, var(--fg) 22%, transparent); }
+/* Press feedback lands instantly on pointer-down and springs back on release. */
+button:active:not(:disabled), .filebtn:active { transform: scale(0.97); transition-duration: 0.1s; transition-timing-function: ease-out; }
+button:disabled { opacity: 0.5; cursor: default; }
+/* Primary: solid ink, so the main action is the darkest thing on the page. */
+button.primary, .addform button {
+  background: var(--ink);
+  border-color: transparent;
+  color: var(--ink-fg);
+  padding: 6px 16px;
+  box-shadow: inset 0 0.5px 0 rgba(255, 255, 255, 0.25), 0 1px 3px rgba(0, 0, 0, 0.18);
+}
+button.primary:hover:not(:disabled), .addform button:hover { border-color: transparent; filter: brightness(1.08); }
+/* Flat buttons: no glass. */
+.sidebar .tab, .star, .actions button, .del, .card .link, .pill button { backdrop-filter: none; -webkit-backdrop-filter: none; box-shadow: none; }
+/* Focus: the F2 ring on every focusable control. Last, so it wins over the rules above. */
 select:focus-visible, input:focus-visible, textarea:focus-visible, button:focus-visible, .filebtn:focus-within {
   outline: none;
   border-color: var(--gold);
   box-shadow: 0 0 0 1px var(--gold);
 }
-button, .filebtn { padding: 5px 12px; font-weight: 500; cursor: pointer; }
-button:hover:not(:disabled), .filebtn:hover { border-color: var(--gold); }
-/* Press feedback lands instantly on pointer-down and springs back on release. */
-button:active:not(:disabled), .filebtn:active { transform: scale(0.97); transition-duration: 0.1s; transition-timing-function: ease-out; }
-button:disabled { opacity: 0.5; cursor: default; }
-button.primary, .addform button {
-  background: var(--fg);
-  border-color: transparent;
-  color: var(--content);
-  padding: 6px 16px;
-  box-shadow: none;
+@media (prefers-reduced-transparency: reduce) {
+  button, .filebtn { -webkit-backdrop-filter: none; backdrop-filter: none; background: var(--card); }
+  button.primary, .addform button { background: #1c1c1e; }
 }
-button.primary:hover:not(:disabled), .addform button:hover { border-color: transparent; filter: brightness(1.1); }
+@media (prefers-reduced-transparency: reduce) and (prefers-color-scheme: dark) {
+  button.primary, .addform button { background: #f2f2f2; }
+}
 
 /* Switches: still checkboxes, drawn as a gold toggle. */
 input[type="checkbox"] {
@@ -215,9 +244,9 @@ input[type="checkbox"]:focus-visible { outline: none; box-shadow: 0 0 0 1px var(
 .list li { display: flex; gap: 10px; align-items: flex-start; padding: 12px 0; border-bottom: 0.5px solid var(--line); }
 .list li:last-child { border-bottom: 0; }
 .grow { flex: 1; min-width: 0; overflow-wrap: anywhere; }
-.from { font-family: var(--serif); font-style: italic; font-size: 12.5px; color: var(--gold-text); }
+.from { font-family: var(--serif); font-style: italic; font-size: 12.5px; color: var(--muted); }
 .star, .star:hover:not(:disabled) { border: 0; background: none; box-shadow: none; padding: 0 4px; font-size: 16px; color: var(--muted); }
-.star.on, .star.on:hover:not(:disabled) { color: var(--gold); }
+.star.on, .star.on:hover:not(:disabled) { color: var(--fg); }
 /* Row buttons stay visible but quiet: text until hovered. */
 .actions { display: flex; gap: 2px; flex-wrap: wrap; justify-content: flex-end; }
 .actions button, .del { font-size: 12px; padding: 3px 8px; background: none; border-color: transparent; color: var(--muted); }
@@ -240,11 +269,11 @@ input[type="checkbox"]:focus-visible { outline: none; box-shadow: 0 0 0 1px var(
 .steps { display: flex; align-items: center; justify-content: center; gap: 10px; margin: 16px 0 0; color: var(--muted); font-size: 12px; }
 .stepdots { display: flex; gap: 5px; }
 .stepdots i { width: 6px; height: 6px; border-radius: 3px; background: var(--line); }
-.stepdots i.on { background: var(--gold); }
+.stepdots i.on { background: var(--fg); }
 .stepdots i.cur { width: 16px; }
 .progress { height: 6px; background: var(--line); border-radius: 3px; overflow: hidden; margin: 10px 0; }
 .progress > div { height: 100%; background: var(--muted); border-radius: 3px; width: 0; transition: width 0.25s; }
-.card .link { display: block; margin: 14px 0 0; padding: 0; border: 0; background: none; box-shadow: none; color: var(--muted); font-size: 12px; font-weight: 400; }
+.card .link { display: block; margin: 14px 0 0; padding: 0; border: 0; background: none; box-shadow: none; color: var(--gold-text); font-size: 12px; font-weight: 400; }
 .card .link:hover:not(:disabled) { color: var(--fg); text-decoration: underline; }
 .practice { display: block; width: 100%; min-height: 90px; margin: 8px 0; border-radius: 10px; resize: vertical; }
 
