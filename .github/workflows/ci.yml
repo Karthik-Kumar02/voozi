@@ -28,6 +28,7 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run build
+      - run: node scripts/check-ui-colors.mjs
       - run: cargo test --workspace
       # Bundle the engines, build the app, then start each bundled helper from inside it (spec section 5).
       - run: xcrun metal --version > /dev/null 2>&1 || xcodebuild -downloadComponent MetalToolchain
