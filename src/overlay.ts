@@ -3,9 +3,9 @@
 // pulsing dots while processing, short notices, and the "Learned" toast with Undo.
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { SPRING, SPRING_MS, drive, enter, onFrame, reduceMotion } from "./motion";
+import { drive, enter, onFrame, reduceMotion } from "./motion";
 import { AutoGain, LevelTape, smooth } from "./level";
-import { Spring } from "./spring";
+import { Spring, presenceStyle } from "./spring";
 
 type OverlayState = { state: "recording" | "processing" | "warming" | "error" | "hidden"; level?: number; message?: string | null };
 type LearnEvent = { kind: "added" | "heard_added" | "hint_only" | "promoted"; word: string; heard: string };
@@ -15,6 +15,7 @@ type Glass = { pill: boolean; sidebar: boolean };
 const setGlass = (g: Glass) => {
   document.documentElement.classList.toggle("glass-side", g.sidebar);
   document.documentElement.classList.toggle("glass-pill", g.pill);
+  requestAnimationFrame(apply); // switch paths on the next frame
 };
 invoke<Glass>("get_glass").then(setGlass, () => {});
 listen<Glass>("glass-changed", ({ payload }) => setGlass(payload));
@@ -32,12 +33,17 @@ const DOT_RGB = [242, 242, 242];
 
 let hideTimer: number | undefined;
 let toastTimer: number | undefined;
-let exit: Animation | undefined;
+
+// How present the pill is (0 gone, 1 there) and its size. Width and height are the pill's own
+// box, which the window follows on the native path.
+const presence = new Spring(0, 0.36);
+const width = new Spring(GEO.recW, 0.4);
+const height = new Spring(GEO.h, 0.4);
+const MAXW = 232; // the window is 240 wide: leave 4 px each side
 
 // 0 = bars, 1 = dots.
 const morph = new Spring(0, 0.36);
 const noop = () => {};
-const fold = (to: 0 | 1) => drive(morph.to(to), noop);
 
 let gain = new AutoGain();
 let tape = new LevelTape();
@@ -109,35 +115,100 @@ function drawing(on: boolean) {
   }
 }
 
-// A visible pill morphs to its new width; a hidden one pops in. Content is rebuilt around the
-// persistent canvas, which stays put (and keeps folding) when only the label changes.
-function show(html: string, cls: string, wave = false) {
+const native = () => document.documentElement.classList.contains("glass-pill");
+
+// Native path: one overlay_frame in flight at a time; when it returns, the latest values go out.
+let inflight = false;
+let pending = false;
+function pushFrame() {
+  if (inflight) {
+    pending = true;
+    return;
+  }
+  inflight = true;
+  const st = presenceStyle(presence.x, reduceMotion.matches);
+  invoke("overlay_frame", { width: width.x * st.scale, height: height.x * st.scale, alpha: st.opacity })
+    .catch(() => {})
+    .finally(() => {
+      inflight = false;
+      if (pending) {
+        pending = false;
+        pushFrame();
+      }
+    });
+}
+
+// Paint presence and size. Solid: the pill carries all four values inside the fixed 240 x 80 window.
+// Native: the window carries size, scale and alpha; the content only blurs.
+function apply() {
+  const st = presenceStyle(presence.x, reduceMotion.matches);
+  const css = pill.style;
+  css.filter = st.blurPx > 0.01 ? `blur(${st.blurPx}px)` : "";
+  if (native()) {
+    css.width = css.height = css.opacity = css.transform = "";
+    pushFrame();
+    return;
+  }
+  css.width = `${width.x}px`;
+  css.height = `${height.x}px`;
+  css.opacity = st.opacity >= 0.999 ? "" : String(st.opacity);
+  css.transform = st.scale === 1 && st.dy === 0 ? "" : `translateY(${st.dy}px) scale(${st.scale})`;
+}
+
+// Hide only when presence has settled at 0: a new recording that retargeted it to 1 keeps the pill.
+function settled() {
+  if (presence.target !== 0) return;
+  pill.hidden = true;
+  drawing(false);
+  invoke("overlay_interactive", { on: false });
+}
+
+function setPresence(to: 0 | 1) {
+  if (presence.target === to) return;
+  drive(presence.to(to), apply, settled);
+}
+
+// Whole-pill size for the content now in it, with the canvas at the width it is folding to.
+function measure(fold?: 0 | 1): [number, number] {
+  const prevPill = pill.style.width;
+  const prevCanvas = canvas.style.width;
+  pill.style.width = "max-content";
+  if (fold !== undefined) canvas.style.width = `${(fold ? GEO.thinkW : GEO.recW) - 2 * PAD}px`;
+  const w = Math.min(pill.offsetWidth, MAXW);
+  pill.style.width = prevPill;
+  canvas.style.width = prevCanvas;
+  return [w, fold === undefined ? GEO.noticeH : GEO.h];
+}
+
+// Content is rebuilt around the persistent canvas, which stays put (and keeps folding) when only
+// the label changes. A hidden pill materializes; a visible one springs to the new size.
+// `fold` is the canvas state (0 bars, 1 dots); leave it out for a text-only pill.
+function show(html: string, cls: string, fold?: 0 | 1) {
   window.clearTimeout(hideTimer);
-  exit?.cancel();
   const wasShown = !pill.hidden;
-  const from = pill.getBoundingClientRect().width;
   pill.className = `pill ${cls}`;
   for (const el of [...pill.children]) if (el !== canvas) el.remove();
-  canvas.hidden = !wave;
+  canvas.hidden = fold === undefined;
   pill.insertAdjacentHTML("beforeend", html);
   pill.hidden = false;
-  drawing(wave);
-  if (!wasShown) return;
-  const to = pill.getBoundingClientRect().width;
-  if (from !== to) pill.animate({ width: [`${from}px`, `${to}px`] }, { duration: SPRING_MS, easing: SPRING });
-  for (const child of pill.children) if (child !== canvas) enter(child, 0);
+  drawing(fold !== undefined);
+  if (fold !== undefined) drive(morph.to(fold), noop);
+  const [w, h] = measure(fold);
+  if (wasShown) {
+    drive(width.to(w), apply);
+    drive(height.to(h), apply);
+    for (const child of pill.children) if (child !== canvas) enter(child, 0);
+  } else {
+    width.snap(w);
+    height.snap(h);
+    apply();
+  }
+  setPresence(1);
 }
 
 function hideSoon(ms: number) {
   window.clearTimeout(hideTimer);
-  hideTimer = window.setTimeout(() => {
-    exit = pill.animate({ opacity: [1, 0], transform: ["none", "scale(0.9)"] }, { duration: 160, easing: "ease-in" });
-    exit.onfinish = () => {
-      pill.hidden = true;
-      drawing(false);
-      invoke("overlay_interactive", { on: false });
-    };
-  }, ms);
+  hideTimer = window.setTimeout(() => setPresence(0), ms);
 }
 
 // The canvas is on screen (recording or thinking), so a change of state should fold rather than jump.
@@ -153,19 +224,17 @@ function record(level: number) {
     tape = new LevelTape();
     heights.fill(0);
     lastLevelAt = 0;
-    show("", "recording", true);
+    show("", "recording", 0);
   }
   window.clearTimeout(hideTimer);
-  exit?.cancel();
-  fold(0);
+  setPresence(1); // a recording that starts mid-exit turns the pill around
   tape.push(now, gain.level(level, lastLevelAt ? now - lastLevelAt : 0.02));
   lastLevelAt = now;
 }
 
 function busy(html: string) {
   if (!live()) morph.snap(1);
-  show(html, "busy", true);
-  fold(1);
+  show(html, "busy", 1);
 }
 
 function escapeHtml(s: string) {

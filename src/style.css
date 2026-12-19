@@ -327,7 +327,9 @@ html:has(.overlay-body) { background: transparent; }
 }
 .pill canvas { display: block; flex: none; width: 54px; height: 40px; }
 .pill canvas[hidden] { display: none; }
-.pill .text { overflow: hidden; text-overflow: ellipsis; }
+/* Text keeps its natural width while the pill springs to size (the pill clips it); only a long label ellipsizes. */
+.pill .text { flex: none; max-width: 200px; overflow: hidden; text-overflow: ellipsis; }
+.pill.toast .text { max-width: 150px; }
 .pill button, .pill button:hover:not(:disabled) {
   background: none;
   color: #e2c17f;

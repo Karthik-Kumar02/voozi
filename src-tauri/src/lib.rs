@@ -31,7 +31,7 @@ use tauri::{AppHandle, Emitter, LogicalSize, Manager, PhysicalPosition, RunEvent
 
 const OVERLAY_W: f64 = 240.0;
 pub(crate) const OVERLAY_H: f64 = 80.0;
-const OVERLAY_BOTTOM_GAP: f64 = 80.0;
+const OVERLAY_BOTTOM_GAP: f64 = 64.0;
 
 /// A monitor as (x, y, width, height, scale), all in physical pixels.
 type MonitorRect = (i32, i32, u32, u32, f64);
@@ -43,8 +43,8 @@ fn monitor_at(monitors: &[MonitorRect], cursor: (f64, f64)) -> Option<&MonitorRe
     monitors.iter().find(inside).or(monitors.first())
 }
 
-/// Bottom center of the monitor under the cursor (physical pixels), 80 px
-/// above its bottom edge; the first monitor when the cursor is on none.
+/// Bottom center of the monitor under the cursor (physical pixels), 64 px
+/// above its bottom edge (so the 40 px pill sits 104 px up); the first monitor when the cursor is on none.
 fn overlay_position(monitors: &[MonitorRect], cursor: (f64, f64)) -> Option<(f64, f64)> {
     let &(x, y, w, h, s) = monitor_at(monitors, cursor)?;
     Some((x as f64 + (w as f64 - OVERLAY_W * s) / 2.0, y as f64 + h as f64 - (OVERLAY_H + OVERLAY_BOTTOM_GAP) * s))
@@ -337,11 +337,11 @@ mod tests {
     #[test]
     fn overlay_goes_bottom_center_of_monitor_under_cursor() {
         let mons = [(0, 0, 3024, 1964, 2.0), (3024, 0, 1920, 1080, 1.0)];
-        // Retina screen: 240x80 logical is 480x160 physical, 80 logical above the bottom.
-        assert_eq!(overlay_position(&mons, (1679.0, 1420.0)), Some((1272.0, 1964.0 - 160.0 - 160.0)));
-        assert_eq!(overlay_position(&mons, (3500.0, 10.0)), Some((3024.0 + 840.0, 1080.0 - 80.0 - 80.0)));
+        // Retina screen: 240x80 logical is 480x160 physical, 64 logical above the bottom.
+        assert_eq!(overlay_position(&mons, (1679.0, 1420.0)), Some((1272.0, 1964.0 - 160.0 - 128.0)));
+        assert_eq!(overlay_position(&mons, (3500.0, 10.0)), Some((3024.0 + 840.0, 1080.0 - 80.0 - 64.0)));
         // Cursor outside every monitor: use the first one.
-        assert_eq!(overlay_position(&mons, (-5.0, -5.0)), Some((1272.0, 1644.0)));
+        assert_eq!(overlay_position(&mons, (-5.0, -5.0)), Some((1272.0, 1676.0)));
         assert_eq!(overlay_position(&[], (0.0, 0.0)), None);
     }
 

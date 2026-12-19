@@ -45,3 +45,13 @@ export class Spring {
 export function reducedStep(x: number, target: number, dt: number): number {
   return x + (target - x) * Math.min(1, dt * 14);
 }
+
+/** What the pill looks like at presence p (0 gone, 1 fully there): it materializes out of a blur. */
+export function presenceStyle(p: number, reduce: boolean): { opacity: number; scale: number; blurPx: number; dy: number } {
+  return {
+    opacity: Math.min(1, Math.max(0, p)),
+    scale: reduce ? 1 : 0.9 + 0.1 * p,
+    blurPx: reduce ? 0 : Math.max(0, (1 - p) * 6),
+    dy: reduce ? 0 : (1 - p) * 8,
+  };
+}
