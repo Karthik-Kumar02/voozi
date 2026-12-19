@@ -125,3 +125,79 @@ export function collapse(el: HTMLElement): Promise<void> {
   collapsing.add(el);
   return leave(el, 0);
 }
+
+const switches = new WeakMap<HTMLInputElement, { x: Spring; w: Spring }>();
+const presses = new WeakMap<HTMLElement, Spring>();
+
+function switchOf(i: HTMLInputElement) {
+  let s = switches.get(i);
+  if (!s) switches.set(i, (s = { x: new Spring(i.checked ? 1 : 0, 0.32, 0.9), w: new Spring(14, 0.18, 1) }));
+  return s;
+}
+
+function paintSwitch(i: HTMLInputElement) {
+  const { x, w } = switchOf(i);
+  if (x.settled && w.settled) {
+    i.style.removeProperty("--x");
+    i.style.removeProperty("--w");
+  } else {
+    i.style.setProperty("--x", String(x.x));
+    i.style.setProperty("--w", `${w.x}px`);
+  }
+}
+
+const sw = (e: Event) => {
+  const t = e.target;
+  return t instanceof HTMLInputElement && t.type === "checkbox" ? t : null;
+};
+const btn = (e: Event) => {
+  const el = (e.target as Element | null)?.closest?.<HTMLElement>("button:not(:disabled), .filebtn");
+  return el && !el.closest(".pill") ? el : null;
+};
+
+function setSwitchWidth(i: HTMLInputElement, w: number, response?: number) {
+  const s = switchOf(i);
+  s.w.to(w, response);
+  drive(s.w, () => paintSwitch(i));
+}
+
+function setPress(el: HTMLElement, to: number, response: number, damping: number) {
+  let s = presses.get(el);
+  if (!s) presses.set(el, (s = new Spring(1)));
+  s.to(to, response, damping);
+  drive(s, (x) => (el.style.transform = x === 1 ? "" : `scale(${x})`));
+}
+
+/** Delegated, once per document: switches stretch and spring, buttons dip on press. */
+export function wireControls(doc: Document) {
+  doc.addEventListener("pointerdown", (e) => {
+    const i = sw(e);
+    if (i) {
+      if (!reduceMotion.matches) setSwitchWidth(i, 18, 0.18);
+      return;
+    }
+    const b = btn(e);
+    if (b && !reduceMotion.matches) setPress(b, 0.97, 0.1, 1);
+  });
+  doc.addEventListener("change", (e) => {
+    const i = sw(e);
+    if (!i) return;
+    const s = switchOf(i);
+    if (s.x.settled) s.x.snap(i.checked ? 0 : 1); // the element may have been set in code since
+    s.x.to(i.checked ? 1 : 0);
+    drive(s.x, () => paintSwitch(i));
+  });
+  for (const type of ["pointerup", "pointerleave", "pointercancel"]) {
+    // pointerleave does not bubble: capture it so delegation still sees it.
+    doc.addEventListener(
+      type,
+      (e) => {
+        const i = sw(e);
+        if (i) return setSwitchWidth(i, 14, 0.3);
+        const b = btn(e);
+        if (b && presses.has(b)) setPress(b, 1, 0.3, 0.75);
+      },
+      true,
+    );
+  }
+}

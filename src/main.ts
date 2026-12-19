@@ -2,7 +2,7 @@
 // itself from the backend after every change.
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { collapse, drive, enter, flip, leave, reduceMotion, springsOf } from "./motion";
+import { collapse, drive, enter, flip, leave, reduceMotion, springsOf, wireControls } from "./motion";
 import { Spring } from "./spring";
 import { type MicList, loadMics, micOptions } from "./mics";
 import { GLOBE_WARNING, type ModelsStatus, gb, progressBar, startOnboarding } from "./onboarding";
@@ -601,6 +601,8 @@ async function switchTab(t: Tab) {
     }
   }
 }
+
+wireControls(document);
 
 // Refresh lists when the window comes back from the tray.
 window.addEventListener("focus", () => {
