@@ -1,0 +1,42 @@
+// A spring with Apple's two knobs: response (seconds) and damping ratio. Retargeting keeps position and velocity.
+export class Spring {
+  x: number;
+  v: number;
+  target: number;
+  response: number;
+  damping: number;
+
+  constructor(x: number, response = 0.35, damping = 1) {
+    this.x = x;
+    this.v = 0;
+    this.target = x;
+    this.response = response;
+    this.damping = damping;
+  }
+
+  to(target: number, response?: number, damping?: number): this {
+    this.target = target;
+    if (response !== undefined) this.response = response;
+    if (damping !== undefined) this.damping = damping;
+    return this;
+  }
+
+  snap(x: number): void {
+    this.x = this.target = x;
+    this.v = 0;
+  }
+
+  step(dt: number): void {
+    const k = (2 * Math.PI / this.response) ** 2;
+    const c = (4 * Math.PI * this.damping) / this.response;
+    const h = dt / 4;
+    for (let i = 0; i < 4; i++) {
+      this.v += (k * (this.target - this.x) - c * this.v) * h;
+      this.x += this.v * h;
+    }
+  }
+
+  get settled(): boolean {
+    return Math.abs(this.x - this.target) < 0.001 && Math.abs(this.v) < 0.01;
+  }
+}
