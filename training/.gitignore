@@ -1,0 +1,6 @@
+.venv/
+data/
+runs/
+out/
+eval/results/*/outputs*
+__pycache__/
