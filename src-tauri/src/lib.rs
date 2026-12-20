@@ -147,6 +147,8 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     let handle = app.handle().clone();
     let emit: Emit = Arc::new(move |name, payload| {
         if name == "overlay-state" && payload["state"] == "recording" && payload.get("level").is_none() {
+            // Reduce Transparency fires no window event; pick it up here (no-op when unchanged).
+            glass::refresh(&handle);
             place_overlay(&handle);
         }
         let _ = handle.emit(name, payload);
