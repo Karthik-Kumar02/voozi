@@ -12,7 +12,7 @@ def _post(body):
         return json.load(r)
 
 def ask(prompt, temperature=0.9, json_mode=True):
-    body = {"model": MODEL, "stream": False, "options": {"temperature": temperature},
+    body = {"model": MODEL, "stream": False, "think": False, "options": {"temperature": temperature},
             "messages": [{"role": "user", "content": prompt}]}
     if json_mode:
         body["format"] = "json"
@@ -36,7 +36,7 @@ def selftest():
         return {"message": {"content": '{"items": []}'}}
     _post = flaky
     assert ask("hi") == {"items": []} and len(calls) == 3
-    assert calls[0]["format"] == "json" and calls[0]["model"] == "gemma4:12b"
+    assert calls[0]["think"] is False and calls[0]["format"] == "json" and calls[0]["model"] == "gemma4:12b"
     _post = lambda b: {"message": {"content": "plain"}}
     assert ask("hi", json_mode=False) == "plain"
     def dead(b): raise OSError("down")
