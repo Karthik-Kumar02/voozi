@@ -70,11 +70,19 @@ pub(crate) fn place_overlay(app: &AppHandle) {
         .collect();
     let cursor = app.cursor_position().map(|p| (p.x, p.y)).unwrap_or((f64::MIN, f64::MIN));
     if let Some((x, y)) = overlay_position(&rects, cursor) {
-        let _ = w.set_size(LogicalSize::new(OVERLAY_W, OVERLAY_H));
-        let _ = w.set_position(PhysicalPosition::new(x, y));
+        let s = monitor_at(&rects, cursor).map_or(1.0, |r| r.4);
+        let anchor = (x + OVERLAY_W * s / 2.0, y + OVERLAY_H * s / 2.0);
         if let Some(a) = app.try_state::<OverlayAnchor>() {
-            let s = monitor_at(&rects, cursor).map_or(1.0, |r| r.4);
-            *a.0.lock().unwrap_or_else(|e| e.into_inner()) = (x + OVERLAY_W * s / 2.0, y + OVERLAY_H * s / 2.0);
+            *a.0.lock().unwrap_or_else(|e| e.into_inner()) = anchor;
+        }
+        if glass::current().pill {
+            // The window is the pill: keep its current size (a mid-exit pill must not jump to 240 x 80).
+            let size = w.inner_size().map_or((OVERLAY_W * s, OVERLAY_H * s), |z| (z.width as f64, z.height as f64));
+            let (px, py) = pill_frame(anchor, size, 1.0);
+            let _ = w.set_position(PhysicalPosition::new(px, py));
+        } else {
+            let _ = w.set_size(LogicalSize::new(OVERLAY_W, OVERLAY_H));
+            let _ = w.set_position(PhysicalPosition::new(x, y));
         }
     }
 }
