@@ -30,14 +30,16 @@ def prompt(plan, i, part):
          f"Write {MIN_LINES + 10} to {MAX_LINES - 40} lines, one per line, exactly like: [MM:SS] Name: what they say\n"
          "Natural talk: short replies, questions, small digressions, filler, interruptions. Spoken style, not minutes.\n"
          "Everything below must be spoken clearly enough that a note taker could write it down.\n")
-    if f["topics"]: p += f"Discuss these topics: {'; '.join(f['topics'])}.\n"
+    if f["topics"]:
+        p += (f"Discuss these topics: {'; '.join(f['topics'])}. "
+              f"Say these words exactly: {', '.join(f['topic_terms'])}.\n")
     for d in f["decisions"]:
         p += f"The group clearly agrees and decides: {d['text']}. Say these words exactly: {', '.join(d['terms'])}.\n"
     for a in f["actions"]:
         p += (f"{a['owner']} is clearly given the task, or takes it on, by name: {a['task']}. "
               f"Say these words exactly: {', '.join(a['terms'])}.\n")
-    for r in part["rejected"]:
-        p += f"Someone proposes this and the group rejects it, so it is NOT a decision: {r}.\n"
+    for r, k in zip(part["rejected"], part["rejected_terms"]):
+        p += f"Someone proposes this and the group rejects it, so it is NOT a decision: {r}. Say this word exactly: {k}.\n"
     p += "Write numbers as digits without commas. Do not add any other decision or task beyond those listed.\n"
     p += "Do not write a title, a summary or notes. " + ("This continues a meeting already in progress, so no greeting. " if i else "") \
          + ("The meeting goes on after this part, so do not wrap up or say goodbye. " if i < n - 1 else "")
@@ -64,6 +66,8 @@ def check_part(part_lines, part_plan):
     if not MIN_LINES <= len(part_lines) <= MAX_LINES: bad.append(f"{len(part_lines)} lines")
     spoke = {l["speaker"] for l in part_lines}
     bad += [f"speaker {s} silent" for s in part_plan["speakers"] if s not in spoke]
+    bad += [f"topic term {t!r}" for t in f.get("topic_terms", []) if t.lower() not in blob]
+    bad += [f"rejected term {t!r}" for t in part_plan.get("rejected_terms", []) if t.lower() not in blob]
     for d in f["decisions"]:
         bad += [f"decision term {t!r}" for t in d["terms"] if t.lower() not in blob]
     for a in f["actions"]:
@@ -127,6 +131,8 @@ def selftest():
         f, ls = part["facts"], []
         for k in range(36):
             ls.append(f"{plan['speakers'][k % len(plan['speakers'])]}: okay point {k}")
+        ls.append(f"{plan['speakers'][0]}: we also talked about " + " and ".join(f["topic_terms"]))
+        for r in part["rejected_terms"]: ls.append(f"{plan['speakers'][0]}: someone said {r} but no")
         for d in f["decisions"]: ls.append(f"{plan['speakers'][0]}: we agreed, {d['text']}")
         for x in f["actions"]: ls.append(f"{plan['speakers'][0]}: {x['owner']}, please {x['task']}")
         if lang == "hi": ls = [l + " \u0920\u0940\u0915 \u0939\u0948" for l in ls]
@@ -141,6 +147,12 @@ def selftest():
     assert any("decision term" in b for b in check_part([dict(l, text=re.sub(d_term, "zzz", l["text"], flags=re.I)) for l in ok], part))
     a0 = part["facts"]["actions"][0]
     assert any("action term" in b for b in check_part([dict(l, text=re.sub(a0["terms"][0], "zzz", l["text"], flags=re.I)) for l in ok], part))
+    for key, flag in (("topic_terms", "topic term"), ("rejected_terms", "rejected term")):
+        rp = next(x for p in plans for x in p["parts"] if p["language"] == "en" and (x["facts"][key] if key == "topic_terms" else x[key]))
+        rl = parse_lines(good_lines(next(p for p in plans if rp in p["parts"]), rp), next(p for p in plans if rp in p["parts"])["speakers"])
+        kw = (rp["facts"] if key == "topic_terms" else rp)[key][0]
+        assert check_part(rl, rp) == [], check_part(rl, rp)
+        assert any(flag in b for b in check_part([dict(l, text=re.sub(kw, "zzz", l["text"], flags=re.I)) for l in rl], rp)), flag
     assert any("silent" in b for b in check_part([l for l in ok if l["speaker"] != plan["speakers"][1]], part))
     unnamed = [dict(l, text=re.sub(a0["owner"], "you", l["text"], flags=re.I)) if l["speaker"] != a0["owner"] else dict(l, text="ok") for l in ok]
     assert any("owner" in b for b in check_part(unnamed, part)), check_part(unnamed, part)
@@ -168,7 +180,8 @@ def selftest():
         assert realize(pl, lambda pr: calls2.append(pr) or "junk") is None and len(calls2) == TRIES
     # prompt carries every fact, rejected option and the continuation rules
     pr = prompt(plan, 0, part)
-    assert all(t in pr for d in part["facts"]["decisions"] for t in [d["text"]] + d["terms"]) and all(r in pr for r in part["rejected"])
+    assert all(t in pr for d in part["facts"]["decisions"] for t in [d["text"]] + d["terms"]) and all(r in pr for r in part["rejected"]) \
+        and all(t in pr for t in part["facts"]["topic_terms"] + part["rejected_terms"])
     assert "no greeting" not in pr and ("do not wrap up" in pr) == (len(plan["parts"]) > 1)
     print("notes_realize selftest ok")
 
