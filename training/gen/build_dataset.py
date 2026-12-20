@@ -4,7 +4,7 @@ training/.venv/bin/python -I training/gen/build_dataset.py --targets training/da
     --meetings training/data/meetings_clean.jsonl --out-dir training/data
 training/.venv/bin/python -I training/gen/build_dataset.py --selftest      (no data, no Ollama)
 Besides {split}.jsonl it writes {split}.meta.jsonl (same line order: job, lang, mode, prompt kind, ...) for stats.py."""
-import argparse, collections, json, os, random, re, subprocess, sys
+import argparse, collections, json, os, random, re, subprocess, sys, tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.abspath(os.path.join(HERE, "..", ".."))
@@ -130,14 +130,19 @@ def split(targets, meetings, seed):
 def build(targets, meetings, out_dir, seed=1, get_prompt=None, think=""):
     sp = split(targets, meetings, seed)
     os.makedirs(out_dir, exist_ok=True)
+    tmp = tempfile.mkdtemp(dir=out_dir, prefix=".build-")  # crash safe: all files are written here, then renamed into place
     counts = {}
     for name, units in sp.items():
         n = 0
-        with open(os.path.join(out_dir, f"{name}.jsonl"), "w") as f, open(os.path.join(out_dir, f"{name}.meta.jsonl"), "w") as g:
+        with open(os.path.join(tmp, f"{name}.jsonl"), "w") as f, open(os.path.join(tmp, f"{name}.meta.jsonl"), "w") as g:
             for u in units:
                 for row, meta in (meeting_examples(u, think) if "lines" in u else [cleanup_example(u, seed, get_prompt, think)]):
                     f.write(json.dumps(row, ensure_ascii=False) + "\n"); g.write(json.dumps(meta, ensure_ascii=False) + "\n"); n += 1
         counts[name] = n
+    for name in ("dev", "valid", "train"):  # train.jsonl last: it is run_all.sh's done-marker
+        os.replace(os.path.join(tmp, f"{name}.meta.jsonl"), os.path.join(out_dir, f"{name}.meta.jsonl"))
+        os.replace(os.path.join(tmp, f"{name}.jsonl"), os.path.join(out_dir, f"{name}.jsonl"))
+    os.rmdir(tmp)
     print("examples written:", json.dumps(counts))
     return counts
 
@@ -204,6 +209,16 @@ def selftest():
         # think fallback only prepends
         assert build(targets[:20], meetings[:3], d, 5, get, think="<think>\n\n</think>\n\n") and \
             all(json.loads(l)["messages"][2]["content"].startswith("<think>") for l in open(os.path.join(d, "dev.jsonl")))
+        # crash safe: a failure mid-build leaves no dev/valid/train files in the output dir
+        with tempfile.TemporaryDirectory() as d2:
+            calls = []
+            def boom(mode, hints):
+                calls.append(1)
+                if len(calls) > 50: raise RuntimeError("crash")
+                return get(mode, hints)
+            try: build(targets, meetings, d2, 5, boom); raise SystemExit("build should have crashed")
+            except RuntimeError: pass
+            assert not [f for f in os.listdir(d2) if f.endswith(".jsonl")], os.listdir(d2)
         # deterministic
         a1 = open(os.path.join(d, "dev.jsonl")).read(); build(targets[:20], meetings[:3], d, 5, get, think="<think>\n\n</think>\n\n")
         assert a1 == open(os.path.join(d, "dev.jsonl")).read()
