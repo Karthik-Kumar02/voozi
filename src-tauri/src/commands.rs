@@ -244,6 +244,10 @@ pub(crate) fn set_overlay_alpha(w: &tauri::WebviewWindow, alpha: f64) {
 #[tauri::command]
 pub fn overlay_frame(app: AppHandle, width: f64, height: f64, alpha: f64) {
     use std::sync::atomic::Ordering;
+    let pill = crate::glass::pill_on(&app);
+    if !pill {
+        return;
+    }
     let Some(w) = app.get_webview_window("overlay") else { return };
     let scale = w.scale_factor().unwrap_or(1.0);
     let anchor = app.try_state::<crate::OverlayAnchor>().map(|a| *a.0.lock().unwrap_or_else(|e| e.into_inner()));

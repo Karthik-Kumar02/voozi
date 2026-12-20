@@ -37,6 +37,11 @@ pub fn current() -> Glass {
 
 /// Recompute the glass; when it changed (or on the first call) apply it to the overlay and tell
 /// both pages with `glass-changed`. Never shows or focuses a window.
+/// True while the overlay is on the native glass path.
+pub fn pill_on(app: &AppHandle) -> bool {
+    app.try_state::<GlassState>().is_some_and(|g| g.0.lock().unwrap_or_else(|e| e.into_inner()).is_some_and(|n| n.pill))
+}
+
 pub fn refresh(app: &AppHandle) {
     let now = current();
     let Some(state) = app.try_state::<GlassState>() else { return };
@@ -52,6 +57,7 @@ pub fn refresh(app: &AppHandle) {
             use tauri::window::{Effect, EffectsBuilder};
             let radius = (crate::OVERLAY_H / 2.0).round();
             crate::commands::OVERLAY_RADIUS.store(radius as i64, std::sync::atomic::Ordering::Relaxed);
+            crate::commands::set_overlay_alpha(&o, 0.0);
             let _ = o.set_effects(EffectsBuilder::new().effect(Effect::HudWindow).radius(radius).build());
         } else {
             crate::commands::OVERLAY_RADIUS.store(-1, std::sync::atomic::Ordering::Relaxed);

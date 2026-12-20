@@ -121,6 +121,7 @@ const native = () => document.documentElement.classList.contains("glass-pill");
 let inflight = false;
 let pending = false;
 function pushFrame() {
+  if (!native()) return;
   if (inflight) {
     pending = true;
     return;
