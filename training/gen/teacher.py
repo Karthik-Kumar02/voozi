@@ -11,15 +11,20 @@ def _post(body):
     with urllib.request.urlopen(req, timeout=600) as r:
         return json.load(r)
 
-def ask(prompt, temperature=0.9, json_mode=True):
+def ask(prompt, temperature=0.9, json_mode=True, max_tokens=None):
     body = {"model": MODEL, "stream": False, "think": False, "options": {"temperature": temperature},
             "messages": [{"role": "user", "content": prompt}]}
+    if max_tokens:
+        body["options"]["num_predict"] = max_tokens
     if json_mode:
         body["format"] = "json"
     err = None
     for attempt in range(3):
         try:
-            text = _post(body)["message"]["content"]
+            r = _post(body)
+            text = r["message"]["content"]
+            if not json_mode and r.get("done_reason") == "length":  # the token cap cut a line: drop the partial one
+                text = text.rsplit("\n", 1)[0]
             return json.loads(text) if json_mode else text
         except Exception as e:  # network, bad status, bad JSON: all retried
             err = e
@@ -36,9 +41,15 @@ def selftest():
         return {"message": {"content": '{"items": []}'}}
     _post = flaky
     assert ask("hi") == {"items": []} and len(calls) == 3
-    assert calls[0]["think"] is False and calls[0]["format"] == "json" and calls[0]["model"] == "gemma4:12b"
+    assert calls[0]["think"] is False and calls[0]["format"] == "json" and calls[0]["model"] == "gemma4:12b" and calls[0]["think"] is False
     _post = lambda b: {"message": {"content": "plain"}}
     assert ask("hi", json_mode=False) == "plain"
+    seen = []
+    _post = lambda b: seen.append(b) or {"message": {"content": "x"}}
+    ask("hi", json_mode=False, max_tokens=50); ask("hi", json_mode=False)
+    assert seen[0]["options"]["num_predict"] == 50 and "num_predict" not in seen[1]["options"]
+    _post = lambda b: {"message": {"content": "a\nb\nc par"}, "done_reason": "length"}
+    assert ask("hi", json_mode=False, max_tokens=5) == "a\nb"
     def dead(b): raise OSError("down")
     _post = dead
     try:
