@@ -7,11 +7,11 @@ use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-const LEVEL_EVERY: Duration = Duration::from_millis(50);
+const LEVEL_EVERY: Duration = Duration::from_millis(20);
 
 /// What the capture callbacks report to the controller.
 pub enum MicEvent {
-    /// Mic level (0..1) after the channel downmix, about 20 times a second.
+    /// Mic level (0..1) after the channel downmix, at 50 Hz.
     Level(f32),
     /// The input device went away mid-recording.
     Lost,
@@ -171,7 +171,7 @@ impl Default for Recorder {
 
 impl Recorder {
     /// Start recording from the `wanted` input (the default when `None`, or when
-    /// the wanted one is not found); mic levels go to `events` at 20 Hz, and
+    /// the wanted one is not found); mic levels go to `events` at 50 Hz, and
     /// `Lost` once if the device disappears (what was captured stays in the buffer).
     pub fn start(&mut self, events: Sender<MicEvent>, wanted: Option<&str>) -> anyhow::Result<Opened> {
         self.stream = None;

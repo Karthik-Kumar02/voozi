@@ -3,6 +3,7 @@ pub mod commands;
 pub mod dictation;
 pub mod engine;
 pub mod gesture;
+pub mod glass;
 pub mod hotkey;
 pub mod local_engine;
 pub mod machine;
@@ -29,26 +30,38 @@ use tauri::tray::TrayIconBuilder;
 use tauri::{AppHandle, Emitter, LogicalSize, Manager, PhysicalPosition, RunEvent, WindowEvent};
 
 const OVERLAY_W: f64 = 240.0;
-const OVERLAY_H: f64 = 48.0;
-const OVERLAY_BOTTOM_GAP: f64 = 80.0;
+pub(crate) const OVERLAY_H: f64 = 80.0;
+const OVERLAY_BOTTOM_GAP: f64 = 64.0;
 
 /// A monitor as (x, y, width, height, scale), all in physical pixels.
 type MonitorRect = (i32, i32, u32, u32, f64);
 
-/// Bottom center of the monitor under the cursor (physical pixels), 80 px
-/// above its bottom edge; the first monitor when the cursor is on none.
-fn overlay_position(monitors: &[MonitorRect], cursor: (f64, f64)) -> Option<(f64, f64)> {
+fn monitor_at(monitors: &[MonitorRect], cursor: (f64, f64)) -> Option<&MonitorRect> {
     let inside = |&&(x, y, w, h, _): &&MonitorRect| {
         cursor.0 >= x as f64 && cursor.0 < x as f64 + w as f64 && cursor.1 >= y as f64 && cursor.1 < y as f64 + h as f64
     };
-    let &(x, y, w, h, s) = monitors.iter().find(inside).or(monitors.first())?;
+    monitors.iter().find(inside).or(monitors.first())
+}
+
+/// Bottom center of the monitor under the cursor (physical pixels), 64 px
+/// above its bottom edge (so the 40 px pill sits 104 px up); the first monitor when the cursor is on none.
+fn overlay_position(monitors: &[MonitorRect], cursor: (f64, f64)) -> Option<(f64, f64)> {
+    let &(x, y, w, h, s) = monitor_at(monitors, cursor)?;
     Some((x as f64 + (w as f64 - OVERLAY_W * s) / 2.0, y as f64 + h as f64 - (OVERLAY_H + OVERLAY_BOTTOM_GAP) * s))
 }
+
+/// The physical top-left that keeps a pill of logical `size` centred on `anchor` (physical pixels).
+pub(crate) fn pill_frame(anchor: (f64, f64), size: (f64, f64), scale: f64) -> (f64, f64) {
+    (anchor.0 - size.0 * scale / 2.0, anchor.1 - size.1 * scale / 2.0)
+}
+
+/// Physical centre of the box `place_overlay` last placed; `overlay_frame` resizes around it.
+pub struct OverlayAnchor(pub Mutex<(f64, f64)>);
 
 /// Move the overlay to the screen the user is working on. Tauri's
 /// monitor_from_point expects logical points on macOS while cursor_position is
 /// physical, so the monitor is matched here instead.
-fn place_overlay(app: &AppHandle) {
+pub(crate) fn place_overlay(app: &AppHandle) {
     let Some(w) = app.get_webview_window("overlay") else { return };
     let Ok(monitors) = app.available_monitors() else { return };
     let rects: Vec<MonitorRect> = monitors
@@ -57,8 +70,20 @@ fn place_overlay(app: &AppHandle) {
         .collect();
     let cursor = app.cursor_position().map(|p| (p.x, p.y)).unwrap_or((f64::MIN, f64::MIN));
     if let Some((x, y)) = overlay_position(&rects, cursor) {
-        let _ = w.set_size(LogicalSize::new(OVERLAY_W, OVERLAY_H));
-        let _ = w.set_position(PhysicalPosition::new(x, y));
+        let s = monitor_at(&rects, cursor).map_or(1.0, |r| r.4);
+        let anchor = (x + OVERLAY_W * s / 2.0, y + OVERLAY_H * s / 2.0);
+        if let Some(a) = app.try_state::<OverlayAnchor>() {
+            *a.0.lock().unwrap_or_else(|e| e.into_inner()) = anchor;
+        }
+        if glass::current().pill {
+            // The window is the pill: keep its current size (a mid-exit pill must not jump to 240 x 80).
+            let size = w.inner_size().map_or((OVERLAY_W * s, OVERLAY_H * s), |z| (z.width as f64, z.height as f64));
+            let (px, py) = pill_frame(anchor, size, 1.0);
+            let _ = w.set_position(PhysicalPosition::new(px, py));
+        } else {
+            let _ = w.set_size(LogicalSize::new(OVERLAY_W, OVERLAY_H));
+            let _ = w.set_position(PhysicalPosition::new(x, y));
+        }
     }
 }
 
@@ -122,6 +147,8 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     let handle = app.handle().clone();
     let emit: Emit = Arc::new(move |name, payload| {
         if name == "overlay-state" && payload["state"] == "recording" && payload.get("level").is_none() {
+            // Reduce Transparency fires no window event; pick it up here (no-op when unchanged).
+            glass::refresh(&handle);
             place_overlay(&handle);
         }
         let _ = handle.emit(name, payload);
@@ -172,6 +199,9 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         renamed,
     });
 
+    app.manage(OverlayAnchor(Mutex::new((0.0, 0.0))));
+    app.manage(glass::GlassState::default());
+
     // The windows come after the state their pages call into ("create": false in tauri.conf.json).
     for w in app.config().app.windows.clone() {
         tauri::WebviewWindowBuilder::from_config(app.handle(), &w)?.build()?;
@@ -182,6 +212,7 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         place_overlay(app.handle());
         let _ = o.show();
     }
+    glass::refresh(app.handle());
 
     // Standard macOS app menu plus Settings… (Cmd+,), which opens the main window.
     #[cfg(target_os = "macos")]
@@ -233,6 +264,10 @@ pub fn run() {
                 api.prevent_close();
                 hide_main(w.app_handle());
             }
+            // Reduce Transparency or the appearance may have changed; refresh is a no-op when not.
+            if matches!(e, WindowEvent::ThemeChanged(_)) || (matches!(e, WindowEvent::Focused(true)) && w.label() == "main") {
+                glass::refresh(w.app_handle());
+            }
         })
         .invoke_handler(tauri::generate_handler![
             commands::get_settings,
@@ -251,7 +286,9 @@ pub fn run() {
             commands::set_api_key,
             commands::has_api_key,
             commands::reinsert,
+            commands::get_glass,
             commands::overlay_interactive,
+            commands::overlay_frame,
             commands::needs_setup,
             commands::globe_key_warning,
             commands::ollama_status,
@@ -310,12 +347,18 @@ mod tests {
     #[test]
     fn overlay_goes_bottom_center_of_monitor_under_cursor() {
         let mons = [(0, 0, 3024, 1964, 2.0), (3024, 0, 1920, 1080, 1.0)];
-        // Retina screen: 240x48 logical is 480x96 physical, 80 logical above the bottom.
-        assert_eq!(overlay_position(&mons, (1679.0, 1420.0)), Some((1272.0, 1964.0 - 96.0 - 160.0)));
-        assert_eq!(overlay_position(&mons, (3500.0, 10.0)), Some((3024.0 + 840.0, 1080.0 - 48.0 - 80.0)));
+        // Retina screen: 240x80 logical is 480x160 physical, 64 logical above the bottom.
+        assert_eq!(overlay_position(&mons, (1679.0, 1420.0)), Some((1272.0, 1964.0 - 160.0 - 128.0)));
+        assert_eq!(overlay_position(&mons, (3500.0, 10.0)), Some((3024.0 + 840.0, 1080.0 - 80.0 - 64.0)));
         // Cursor outside every monitor: use the first one.
-        assert_eq!(overlay_position(&mons, (-5.0, -5.0)), Some((1272.0, 1708.0)));
+        assert_eq!(overlay_position(&mons, (-5.0, -5.0)), Some((1272.0, 1676.0)));
         assert_eq!(overlay_position(&[], (0.0, 0.0)), None);
+    }
+
+    #[test]
+    fn pill_frame_keeps_the_pill_centred_on_the_anchor() {
+        assert_eq!(pill_frame((1000.0, 500.0), (56.0, 20.0), 2.0), (944.0, 480.0));
+        assert_eq!(pill_frame((1000.0, 500.0), (240.0, 80.0), 1.0), (880.0, 460.0));
     }
 
     #[test]

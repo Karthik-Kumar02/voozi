@@ -210,9 +210,57 @@ pub async fn reinsert(app: AppHandle, state: State<'_, AppState>, text: String) 
 
 /// The overlay ignores the mouse except while a toast with Undo is showing.
 #[tauri::command]
+pub fn get_glass() -> crate::glass::Glass {
+    crate::glass::current()
+}
+
+#[tauri::command]
 pub fn overlay_interactive(app: AppHandle, on: bool) {
     if let Some(w) = app.get_webview_window("overlay") {
         let _ = w.set_ignore_cursor_events(!on);
+    }
+}
+
+/// Last window effect radius applied by `overlay_frame` (-1: none yet).
+pub(crate) static OVERLAY_RADIUS: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(-1);
+
+/// Set the overlay's NSWindow alpha (main thread).
+pub(crate) fn set_overlay_alpha(w: &tauri::WebviewWindow, alpha: f64) {
+    #[cfg(target_os = "macos")]
+    {
+        let win = w.clone();
+        let _ = w.run_on_main_thread(move || {
+            if let Ok(ptr) = win.ns_window() {
+                // SAFETY: ns_window is this window's live NSWindow, and we are on the main thread.
+                unsafe { &*(ptr as *const objc2_app_kit::NSWindow) }.setAlphaValue(alpha.clamp(0.0, 1.0));
+            }
+        });
+    }
+}
+
+/// Size the overlay window to the pill (logical `width` x `height`), keep it centred on its
+/// anchor, set the window alpha, and re-apply the frosted effect when its corner radius
+/// (height / 2, rounded) changed. Called every frame while the pill springs.
+#[tauri::command]
+pub fn overlay_frame(app: AppHandle, width: f64, height: f64, alpha: f64) {
+    use std::sync::atomic::Ordering;
+    let pill = crate::glass::pill_on(&app);
+    if !pill {
+        return;
+    }
+    let Some(w) = app.get_webview_window("overlay") else { return };
+    let scale = w.scale_factor().unwrap_or(1.0);
+    let anchor = app.try_state::<crate::OverlayAnchor>().map(|a| *a.0.lock().unwrap_or_else(|e| e.into_inner()));
+    let _ = w.set_size(tauri::LogicalSize::new(width, height));
+    if let Some(anchor) = anchor {
+        let (x, y) = crate::pill_frame(anchor, (width, height), scale);
+        let _ = w.set_position(tauri::PhysicalPosition::new(x, y));
+    }
+    set_overlay_alpha(&w, alpha);
+    let radius = (height / 2.0).round();
+    if OVERLAY_RADIUS.swap(radius as i64, Ordering::Relaxed) != radius as i64 {
+        use tauri::window::{Effect, EffectsBuilder};
+        let _ = w.set_effects(EffectsBuilder::new().effect(Effect::HudWindow).radius(radius).build());
     }
 }
 

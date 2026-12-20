@@ -1,22 +1,35 @@
-/* Native macOS sidebar glass on the left (window effect), solid warm content on the right,
-   champagne gold used sparingly, serif display type. */
+/* Native macOS sidebar glass on the left (window effect), solid content on the right,
+   graphite, gold only as an accent, serif display type. */
+@property --content { syntax: "<color>"; inherits: true; initial-value: transparent; }
+@property --card { syntax: "<color>"; inherits: true; initial-value: transparent; }
+@property --fg { syntax: "<color>"; inherits: true; initial-value: transparent; }
+@property --muted { syntax: "<color>"; inherits: true; initial-value: transparent; }
+@property --line { syntax: "<color>"; inherits: true; initial-value: transparent; }
+@property --side { syntax: "<color>"; inherits: true; initial-value: transparent; }
+@property --sel { syntax: "<color>"; inherits: true; initial-value: transparent; }
+@property --field { syntax: "<color>"; inherits: true; initial-value: transparent; }
+@property --gold { syntax: "<color>"; inherits: true; initial-value: transparent; }
+@property --gold-text { syntax: "<color>"; inherits: true; initial-value: transparent; }
+@property --ink { syntax: "<color>"; inherits: true; initial-value: transparent; }
+@property --ink-fg { syntax: "<color>"; inherits: true; initial-value: transparent; }
+/* A theme switch fades the colors instead of snapping (needs @property; older WebKit swaps instantly). */
 :root {
+  transition: --content 0.35s ease, --card 0.35s ease, --fg 0.35s ease, --muted 0.35s ease, --line 0.35s ease, --side 0.35s ease, --sel 0.35s ease, --field 0.35s ease, --gold 0.35s ease, --gold-text 0.35s ease, --ink 0.35s ease, --ink-fg 0.35s ease;
   color-scheme: light dark;
-  --content: #f7f5f1;
+  --content: #f5f5f3;
   --card: #ffffff;
-  --fg: #1d1926;
-  --muted: #6b6577;
-  --line: rgba(30, 24, 40, 0.09);
-  --side: rgba(246, 241, 233, 0.45);
-  --sel: rgba(255, 255, 255, 0.72);
-  --field: #f3f1ed;
+  --fg: #1c1c1e;
+  --muted: #6e6e73;
+  --line: rgba(0, 0, 0, 0.1);
+  --side: rgba(236, 236, 234, 0.62);
+  --sel: rgba(0, 0, 0, 0.07);
+  --field: #efefed;
   --gold: #a87a33;
-  --gold-text: #82601f;
-  --gold-glow: rgba(168, 122, 51, 0.24);
+  --gold-text: #8a6224;
   --bad: #b42335;
-  --primary-bg: linear-gradient(180deg, #3a2f4c, #1d1926);
-  --primary-fg: #fbf5e6;
-  --chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%236b6577' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  --ink: rgba(28, 28, 30, 0.86);
+  --ink-fg: #ffffff;
+  --chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%236e6e73' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
   /* Critically damped spring (response 0.4 s), sampled; older WebKit falls back to the curve. */
   --spring: cubic-bezier(0.2, 0.8, 0.2, 1);
   --spring-dur: 0.55s;
@@ -29,21 +42,20 @@
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --content: #17151c;
-    --card: #211e27;
-    --fg: #f2eef8;
-    --muted: #a9a2b6;
-    --line: rgba(255, 255, 255, 0.08);
-    --side: rgba(30, 27, 36, 0.35);
-    --sel: rgba(255, 255, 255, 0.1);
+    --content: #161617;
+    --card: #1f1f21;
+    --fg: #f2f2f2;
+    --muted: #a1a1a6;
+    --line: rgba(255, 255, 255, 0.09);
+    --side: rgba(40, 40, 42, 0.55);
+    --sel: rgba(255, 255, 255, 0.09);
     --field: rgba(255, 255, 255, 0.06);
-    --gold: #e0bf7a;
-    --gold-text: #e8c98a;
-    --gold-glow: rgba(224, 191, 122, 0.25);
+    --gold: #d9b46c;
+    --gold-text: #e2c17f;
     --bad: #ff8f9c;
-    --primary-bg: linear-gradient(180deg, #f3dfab, #c9a25b);
-    --primary-fg: #1b1424;
-    --chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%23a9a2b6' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+    --ink: rgba(242, 242, 242, 0.88);
+    --ink-fg: #161617;
+    --chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%23a1a1a6' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
   }
 }
 
@@ -56,7 +68,7 @@
 /* The window is transparent so the native sidebar material shows through. */
 html, body { margin: 0; height: 100%; background: transparent; }
 /* No material elsewhere: a solid page, so a blank one is never see-through. */
-:root:not(.mac) body:not(.overlay-body) { background: var(--content); }
+:root:not(.glass-side) body:not(.overlay-body) { background: var(--content); }
 .startup-error { margin: 48px 24px; }
 #app { display: flex; height: 100vh; }
 
@@ -77,7 +89,6 @@ html, body { margin: 0; height: 100%; background: transparent; }
 .sidebar nav { position: relative; display: flex; flex-direction: column; gap: 2px; }
 /* One highlight that slides between tabs. */
 .indicator { position: absolute; top: 0; left: 0; right: 0; height: 30px; border-radius: 8px; background: var(--sel); box-shadow: 0 0.5px 1.5px rgba(0, 0, 0, 0.1); pointer-events: none; }
-nav.ready .indicator { transition: transform var(--spring-dur) var(--spring); }
 .sidebar .tab {
   display: flex;
   align-items: center;
@@ -103,8 +114,9 @@ kbd { font: 600 11px -apple-system, BlinkMacSystemFont, system-ui, sans-serif; p
 kbd:empty { display: none; }
 
 /* Content. */
-main { flex: 1; min-width: 0; overflow-y: auto; padding: 40px 32px 28px; background: var(--content); }
-main > header { margin: 0 4px 6px; }
+main { position: relative; flex: 1; min-width: 0; overflow-y: auto; padding: 40px 32px 28px; background: var(--content); }
+main > .page > header { margin: 0 4px 6px; }
+.ghost { position: absolute; pointer-events: none; }
 h1, h2 { font-family: var(--serif); font-weight: 500; letter-spacing: 0.005em; }
 h1 { margin: 0; font-size: 28px; }
 h2 { margin: 0 0 10px; font-size: 22px; }
@@ -125,7 +137,7 @@ h2.grp { margin: 20px 4px 6px; font: 600 11px/1.4 -apple-system, BlinkMacSystemF
 #eng .eline .status { margin: 8px 0 0; }
 /* Upgrade offer above the page. */
 #banner:empty { display: none; }
-.banner { padding: 14px 16px; margin: 6px 0 18px; box-shadow: 0 0 0 0.5px var(--gold), 0 1px 2px rgba(0, 0, 0, 0.04); }
+.banner { padding: 14px 16px; margin: 6px 0 18px; box-shadow: 0 0 0 0.5px var(--line), 0 1px 2px rgba(0, 0, 0, 0.04); }
 .banner .status { margin: 10px 0 0; }
 .r > span:first-child small { display: block; max-width: 220px; color: var(--muted); font-size: 11.5px; }
 .r select { width: 250px; margin: 0; }
@@ -145,28 +157,52 @@ select, input:not([type="checkbox"]), textarea, button, .filebtn {
   border: 0.5px solid var(--line);
   border-radius: 7px;
   padding: 5px 10px;
-  transition: border-color 0.2s, box-shadow 0.2s, background-color 0.2s, color 0.2s, filter 0.2s, transform var(--spring-dur) var(--spring);
+  transition: border-color 0.2s, box-shadow 0.2s, background-color 0.2s, color 0.2s, filter 0.2s;
 }
 select { -webkit-appearance: none; appearance: none; padding-right: 28px; background-image: var(--chevron); background-repeat: no-repeat; background-position: right 10px center; background-size: 9px 5.5px; }
 input::placeholder, textarea::placeholder { color: var(--muted); opacity: 0.8; }
+button, .filebtn { padding: 5px 12px; font-weight: 500; cursor: pointer; }
+/* Glass buttons: a translucent card with a hairline top highlight. */
+button, .filebtn {
+  background: color-mix(in srgb, var(--card) 72%, transparent);
+  -webkit-backdrop-filter: blur(12px) saturate(1.4);
+  backdrop-filter: blur(12px) saturate(1.4);
+  border: 0.5px solid var(--line);
+  box-shadow: inset 0 0.5px 0 rgba(255, 255, 255, 0.5);
+}
+@media (prefers-color-scheme: dark) {
+  button, .filebtn { box-shadow: inset 0 0.5px 0 rgba(255, 255, 255, 0.12); }
+}
+@supports (corner-shape: squircle) {
+  button, .filebtn { corner-shape: squircle; border-radius: 12px; }
+}
+button:hover:not(:disabled), .filebtn:hover { border-color: color-mix(in srgb, var(--fg) 22%, transparent); }
+/* Press feedback: wireControls springs a scale on pointer-down and back on release. */
+button:disabled { opacity: 0.5; cursor: default; }
+/* Primary: solid ink, so the main action is the darkest thing on the page. */
+button.primary, .addform button {
+  background: var(--ink);
+  border-color: transparent;
+  color: var(--ink-fg);
+  padding: 6px 16px;
+  box-shadow: inset 0 0.5px 0 rgba(255, 255, 255, 0.25), 0 1px 3px rgba(0, 0, 0, 0.18);
+}
+button.primary:hover:not(:disabled), .addform button:hover { border-color: transparent; filter: brightness(1.08); }
+/* Flat buttons: no glass. */
+.sidebar .tab, .star, .actions button, .del, .card .link, .pill button { backdrop-filter: none; -webkit-backdrop-filter: none; box-shadow: none; }
+/* Focus: the F2 ring on every focusable control. Last, so it wins over the rules above. */
 select:focus-visible, input:focus-visible, textarea:focus-visible, button:focus-visible, .filebtn:focus-within {
   outline: none;
   border-color: var(--gold);
-  box-shadow: 0 0 0 3px var(--gold-glow);
+  box-shadow: 0 0 0 1px var(--gold);
 }
-button, .filebtn { padding: 5px 12px; font-weight: 500; cursor: pointer; }
-button:hover:not(:disabled), .filebtn:hover { border-color: var(--gold); }
-/* Press feedback lands instantly on pointer-down and springs back on release. */
-button:active:not(:disabled), .filebtn:active { transform: scale(0.97); transition-duration: 0.1s; transition-timing-function: ease-out; }
-button:disabled { opacity: 0.5; cursor: default; }
-button.primary, .addform button {
-  background: var(--primary-bg);
-  border-color: transparent;
-  color: var(--primary-fg);
-  padding: 6px 16px;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.2), 0 2px 6px -2px rgba(30, 20, 50, 0.4);
+@media (prefers-reduced-transparency: reduce) {
+  button, .filebtn { -webkit-backdrop-filter: none; backdrop-filter: none; background: var(--card); }
+  button.primary, .addform button { background: #1c1c1e; }
 }
-button.primary:hover:not(:disabled), .addform button:hover { border-color: transparent; filter: brightness(1.1); }
+@media (prefers-reduced-transparency: reduce) and (prefers-color-scheme: dark) {
+  button.primary, .addform button { background: #f2f2f2; }
+}
 
 /* Switches: still checkboxes, drawn as a gold toggle. */
 input[type="checkbox"] {
@@ -178,29 +214,26 @@ input[type="checkbox"] {
   height: 18px;
   margin: 0;
   border-radius: 9px;
-  background: var(--line);
+  /* wireControls drives --x (0 off to 1 on) and --w (thumb width) with springs. */
+  background: color-mix(in srgb, var(--gold) calc(var(--x, 0) * 100%), var(--line));
   box-shadow: inset 0 0 0 0.5px var(--line);
   cursor: pointer;
-  transition: background-color 0.25s, box-shadow 0.2s;
+  transition: box-shadow 0.2s;
 }
 input[type="checkbox"]::after {
   content: "";
   position: absolute;
   top: 2px;
   left: 2px;
-  width: 14px;
+  width: var(--w, 14px);
   height: 14px;
   border-radius: 50%;
   background: #fff;
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.3);
-  transition: transform var(--spring-dur) var(--spring), width var(--spring-dur) var(--spring);
+  transform: translateX(calc(var(--x, 0) * 12px - (var(--w, 14px) - 14px) * var(--x, 0)));
 }
-input[type="checkbox"]:checked { background: var(--gold); }
-input[type="checkbox"]:checked::after { transform: translateX(12px); }
-/* The thumb stretches while pressed, like a real switch. */
-input[type="checkbox"]:active::after { width: 18px; }
-input[type="checkbox"]:checked:active::after { transform: translateX(8px); }
-input[type="checkbox"]:focus-visible { outline: none; box-shadow: 0 0 0 3px var(--gold-glow); }
+input[type="checkbox"]:checked { --x: 1; }
+input[type="checkbox"]:focus-visible { outline: none; box-shadow: 0 0 0 1px var(--gold); }
 
 .status { min-height: 1.4em; color: var(--muted); margin: 10px 4px; }
 .status.bad { color: var(--bad); }
@@ -221,9 +254,9 @@ input[type="checkbox"]:focus-visible { outline: none; box-shadow: 0 0 0 3px var(
 .list li { display: flex; gap: 10px; align-items: flex-start; padding: 12px 0; border-bottom: 0.5px solid var(--line); }
 .list li:last-child { border-bottom: 0; }
 .grow { flex: 1; min-width: 0; overflow-wrap: anywhere; }
-.from { font-family: var(--serif); font-style: italic; font-size: 12.5px; color: var(--gold-text); }
+.from { font-family: var(--serif); font-style: italic; font-size: 12.5px; color: var(--muted); }
 .star, .star:hover:not(:disabled) { border: 0; background: none; box-shadow: none; padding: 0 4px; font-size: 16px; color: var(--muted); }
-.star.on, .star.on:hover:not(:disabled) { color: var(--gold); }
+.star.on, .star.on:hover:not(:disabled) { color: var(--fg); }
 /* Row buttons stay visible but quiet: text until hovered. */
 .actions { display: flex; gap: 2px; flex-wrap: wrap; justify-content: flex-end; }
 .actions button, .del { font-size: 12px; padding: 3px 8px; background: none; border-color: transparent; color: var(--muted); }
@@ -246,16 +279,16 @@ input[type="checkbox"]:focus-visible { outline: none; box-shadow: 0 0 0 3px var(
 .steps { display: flex; align-items: center; justify-content: center; gap: 10px; margin: 16px 0 0; color: var(--muted); font-size: 12px; }
 .stepdots { display: flex; gap: 5px; }
 .stepdots i { width: 6px; height: 6px; border-radius: 3px; background: var(--line); }
-.stepdots i.on { background: var(--gold); }
+.stepdots i.on { background: var(--fg); }
 .stepdots i.cur { width: 16px; }
 .progress { height: 6px; background: var(--line); border-radius: 3px; overflow: hidden; margin: 10px 0; }
-.progress > div { height: 100%; background: linear-gradient(90deg, #b3843f, #e6c582, #fcf0cf); border-radius: 3px; width: 0; transition: width 0.25s; }
-.card .link { display: block; margin: 14px 0 0; padding: 0; border: 0; background: none; box-shadow: none; color: var(--muted); font-size: 12px; font-weight: 400; }
+.progress > div { height: 100%; background: var(--muted); border-radius: 3px; width: 0; transition: width 0.25s; }
+.card .link { display: block; margin: 14px 0 0; padding: 0; border: 0; background: none; box-shadow: none; color: var(--gold-text); font-size: 12px; font-weight: 400; }
 .card .link:hover:not(:disabled) { color: var(--fg); text-decoration: underline; }
 .practice { display: block; width: 100%; min-height: 90px; margin: 8px 0; border-radius: 10px; resize: vertical; }
 
-/* Overlay: a small ink bead centred in the transparent window. The window can't blur
-   the desktop, so the glass is tint, a hairline rim and a top sheen. */
+/* Overlay: a 40 px ink pill centred in the transparent window. Solid by default (the shadow
+   lives in the window's spare room); with glass-pill the window itself is the material. */
 .overlay-body, .overlay-body #app { background: transparent; margin: 0; padding: 0; overflow: hidden; }
 html:has(.overlay-body) { background: transparent; }
 .pill {
@@ -264,65 +297,67 @@ html:has(.overlay-body) { background: transparent; }
   margin: auto;
   width: fit-content;
   max-width: calc(100% - 8px);
-  height: 20px;
+  height: 40px;
   min-width: 56px;
   display: flex;
   align-items: center;
   justify-content: center;
   gap: 10px;
-  padding: 0 10px;
+  padding: 0 16px;
   border-radius: 999px;
-  background: rgba(22, 18, 30, 0.86);
-  border: 1px solid rgba(255, 255, 255, 0.16);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.1), 0 2px 6px rgba(0, 0, 0, 0.28);
-  color: #f6f1e7;
-  font-size: 11.5px;
+  background: rgba(36, 36, 38, 0.94);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.16), 0 6px 18px rgba(0, 0, 0, 0.3);
+  color: #f2f2f2;
+  font-size: 13px;
   font-weight: 500;
   white-space: nowrap;
   overflow: hidden;
-  animation: pillin 0.2s cubic-bezier(0.2, 0.8, 0.2, 1);
 }
-.pill.toast, .pill.notice { height: 26px; padding: 0 12px; }
-.pill::before { content: ""; position: absolute; inset: 0; border-radius: inherit; background: linear-gradient(180deg, rgba(255, 255, 255, 0.12), transparent 50%); pointer-events: none; }
-.pill .text { overflow: hidden; text-overflow: ellipsis; }
+.glass-pill .pill {
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  margin: 0;
+  background: rgba(36, 36, 38, 0.35);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.16);
+}
+@media (prefers-reduced-transparency: reduce) {
+  .glass-pill .pill { background: rgba(36, 36, 38, 0.94); }
+}
+.pill canvas { display: block; flex: none; width: 54px; height: 40px; }
+.pill canvas[hidden] { display: none; }
+/* Text keeps its natural width while the pill springs to size (the pill clips it); only a long label ellipsizes. */
+.pill .text { flex: none; max-width: 200px; overflow: hidden; text-overflow: ellipsis; }
+.pill.toast .text { max-width: 150px; }
 .pill button, .pill button:hover:not(:disabled) {
   background: none;
-  color: #e8c98a;
+  color: #e2c17f;
   border: 0;
   box-shadow: none;
   padding: 0;
   font-size: inherit;
   font-weight: 600;
 }
-.pill button:hover:not(:disabled) { color: #fcf0cf; }
-.bars { display: flex; gap: 2.5px; align-items: center; height: 10px; }
-.bar { width: 2.5px; height: 10px; border-radius: 2px; background: linear-gradient(180deg, #fcf0cf, #c9a25b); transition: transform 0.12s ease-out; }
-.dots { display: flex; gap: 3.5px; }
-.dots i { width: 3.5px; height: 3.5px; border-radius: 50%; background: #f1dca6; animation: pulse 0.9s ease-in-out infinite alternate; }
-.dots i:nth-child(2) { animation-delay: 0.15s; }
-.dots i:nth-child(3) { animation-delay: 0.3s; }
-@keyframes pillin { from { opacity: 0; transform: scale(0.9); } }
-@keyframes pulse { to { opacity: 0.3; } }
+.pill button:hover:not(:disabled) { color: #f2f2f2; }
 /* Increase Contrast: firmer edges and secondary text. */
 @media (prefers-contrast: more) {
-  :root { --line: rgba(30, 24, 40, 0.3); --muted: #423d52; }
+  :root { --line: rgba(0, 0, 0, 0.3); --muted: #3a3a3c; }
 }
 @media (prefers-contrast: more) and (prefers-color-scheme: dark) {
-  :root { --line: rgba(255, 255, 255, 0.3); --muted: #d6d0e2; }
+  :root { --line: rgba(255, 255, 255, 0.3); --muted: #d1d1d6; }
 }
-/* Reduce Transparency (macOS makes the material opaque) and non-Mac windows (no material): solid sidebar. */
-:root:not(.mac) { --side: #ece8e1; --sel: #ffffff; }
+/* No glass (before the backend answers, or Reduce Transparency): solid sidebar. */
+:root:not(.glass-side) { --side: #ebebe9; --sel: #ffffff; }
 @media (prefers-reduced-transparency: reduce) {
-  :root { --side: #ece8e1; --sel: #ffffff; }
+  :root { --side: #ebebe9; --sel: #ffffff; }
 }
 @media (prefers-color-scheme: dark) {
-  :root:not(.mac) { --side: #1e1b24; --sel: #2c2833; }
+  :root:not(.glass-side) { --side: #1c1c1e; --sel: #2c2c2e; }
 }
 @media (prefers-reduced-transparency: reduce) and (prefers-color-scheme: dark) {
-  :root { --side: #1e1b24; --sel: #2c2833; }
+  :root { --side: #1c1c1e; --sel: #2c2c2e; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .pill, .dots i { animation: none; }
-  nav.ready .indicator, input[type="checkbox"]::after, .progress > div { transition: none; }
-  button:active:not(:disabled), .filebtn:active { transform: none; }
+  .progress > div { transition: none; }
 }
