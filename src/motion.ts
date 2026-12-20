@@ -14,7 +14,7 @@ let raf = 0;
 let last = 0;
 
 function tick(now: number) {
-  const dt = Math.min(0.05, (now - last) / 1000);
+  const dt = Math.min(0.05, Math.max(0, (now - last) / 1000));
   last = now;
   for (const [s, d] of [...driven]) {
     if (reduceMotion.matches) {
