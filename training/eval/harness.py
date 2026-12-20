@@ -76,7 +76,7 @@ def main():
     cases = json.load(open(a.cases))
     chat(a.url, a.token, a.model, sysm, wrap("Reply with OK."))  # warmup
     for i, c in enumerate(cases):
-        out, f, t = chat(a.url, a.token, a.model, sysm, wrap(c["raw"]))
+        out, f, t = chat(a.url, a.token, a.model, c.get("system", sysm), c["user"] if "user" in c else wrap(c["raw"]))  # optional per-case prompt (dev cases carry the one they were trained with)
         out = re.sub(r"^<transcript>\s*|\s*</transcript>$", "", out).strip()
         c["out"] = out; c["total_s"] = t; c["first_token_s"] = f
         print(f"[{i}] {','.join(c['tags'])}\n  raw: {c['raw']}\n  exp: {c['expected']}\n  out: {out}")
