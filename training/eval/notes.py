@@ -77,7 +77,9 @@ def make_counter():
     try:
         os.environ["HF_HUB_OFFLINE"] = "1"
         from transformers import AutoTokenizer
-        tok = AutoTokenizer.from_pretrained("Qwen/Qwen3-1.7B", local_files_only=True)
+        import glob  # snapshot folder directly: works before refs/main exists
+        snap = glob.glob(os.path.expanduser("~/.cache/huggingface/hub/models--Qwen--Qwen3-1.7B/snapshots/*/tokenizer.json"))[0]
+        tok = AutoTokenizer.from_pretrained(os.path.dirname(snap), local_files_only=True)
         return (lambda s: len(tok.encode(s))), "qwen3-tokenizer"
     except Exception:
         return (lambda s: int(len(s.split()) * 1.6) + 1), "fallback words*1.6"
