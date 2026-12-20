@@ -9,9 +9,11 @@ MODEL=$1; LABEL=$2; MODE=${3:-}
 [ -d "$MODEL" ] && [ -n "$LABEL" ] || { echo "usage: gate.sh <model dir> <label> [--baseline]" >&2; exit 2; }
 HERE=$(cd "$(dirname "$0")" && pwd); REPO=$(cd "$HERE/../.." && pwd)
 OUT=$HERE/results/$LABEL; mkdir -p "$OUT/blind"
+rm -f "$OUT"/summary.json "$OUT"/*.json "$OUT"/blind/*.json "$OUT/spike.log" "$OUT/ram.tsv"  # no stale results
 VPY=$REPO/training/.venv/bin/python
-SUB=$(mktemp -d "${TMPDIR:-/tmp}/voozi-gate.XXXXXX")
 HARD=$HERE/hard_cases.json; CLEAN=$HERE/blind/cleanup_blind.json; NOTES=$HERE/blind/notes_blind.json
+. "$HERE/serve.sh" "$MODEL" "${GATE_PORT:-8097}" > /dev/null || exit 1   # sets URL TOKEN PID and _TMP, traps cleanup (removes _TMP, so SUB lives inside it)
+SUB=$_TMP/gate; mkdir -p "$SUB"
 if [ -n "${GATE_SMOKE:-}" ]; then
   python3 -I - "$GATE_SMOKE" "$SUB" "$HARD" "$CLEAN" "$NOTES" <<'PY'
 import json, os, sys
@@ -22,7 +24,6 @@ PY
   HARD=$SUB/hard_cases.json; CLEAN=$SUB/cleanup_blind.json; NOTES=$SUB/notes_blind.json
 fi
 
-. "$HERE/serve.sh" "$MODEL" "${GATE_PORT:-8097}" > /dev/null || { rm -rf "$SUB"; exit 1; }   # sets URL TOKEN PID, traps cleanup
 python3 -I "$HERE/sampler.py" "$PID" "$OUT/ram.tsv" & SAMP=$!
 
 step() { echo "== $1"; }
@@ -49,6 +50,7 @@ def load(*p):
 def lastline(p, pat):
     try: return [l for l in open(p).read().splitlines() if re.search(pat, l)][-1]
     except Exception: return ""
+bad = []
 S = {"label": label, "model": os.path.basename(model.rstrip("/")), "time": time.strftime("%Y-%m-%d %H:%M")}
 h, b = load("hard_cases-planned.json"), load("blind", "cleanup_blind-planned.json")
 for k, d in (("hard", h), ("blind_cleanup", b)):
@@ -57,17 +59,24 @@ for k, d in (("hard", h), ("blind_cleanup", b)):
 times = [c["total_s"] for d in (h, b) if d for c in d["cases"]]
 S["cleanup_median_s"] = statistics.median(times) if times else 999.0
 m = re.search(r"SUMMARY pass (\d+)/(\d+) punct (\d+)/", lastline(os.path.join(out, "spike.log"), "^SUMMARY"))
+if not m: bad.append("spike")
 S["spike"] = {"pass": int(m[1]), "n": int(m[2]), "punct": int(m[3])} if m else {"pass": 0, "n": 15, "punct": 0}
-i = load("instruct.json"); S["instruct"] = {"cleaned": i["cleaned"] if i else 0, "n": i["n"] if i else 12}
+i = load("instruct.json")
+if not i: bad.append("instruct")
+S["instruct"] = {"cleaned": i["cleaned"] if i else 0, "n": i["n"] if i else 12}
 nt = load("blind", "notes_blind-notes.json")
 ns = nt["summary"] if nt else {}
 S["notes"] = {k: ns.get(k, 0 if k not in ("decision_recall", "action_recall") else 0.0)
               for k in ("n", "parsed", "english", "decision_recall", "action_recall", "invented_owners", "invented_numbers")}
 # longest meeting by transcript size (the 60-minute one): its notes time
 S["notes_longest_s"] = 999.0
-if nt:
+if nt and nt["meetings"]:
     size = {m["id"]: sum(len(str(l["text"])) for l in m["lines"]) for m in json.load(open(notes_in))}
     S["notes_longest_s"] = max(nt["meetings"], key=lambda r: size.get(r["id"], 0))["seconds"]
+for k, v in (("hard", S["hard"]["n"]), ("blind cleanup", S["blind_cleanup"]["n"]), ("notes", S["notes"]["n"])):
+    if v == 0: bad.append(k + " (n=0)")
+if S["hard"]["hard_fails"] == 999 or S["blind_cleanup"]["hard_fails"] == 999: bad.append("cleanup scores")
+if S["notes_longest_s"] == 999.0: bad.append("notes timing")
 kb = int(os.popen(f"du -sk '{model}'").read().split()[0])
 try:
     q = json.load(open(os.path.join(model, "config.json"))).get("quantization") or {}
@@ -76,6 +85,9 @@ except Exception: bits = 4
 S["size_mb"] = kb / 1024; S["bits"] = bits
 peak = lastline(os.path.join(out, "ram.tsv"), "^PEAK").split("\t")
 S["ram_peak_mb"] = float(peak[1]) if len(peak) > 1 else 99999.0
+if S["ram_peak_mb"] == 99999.0: bad.append("RAM sampler")
+if bad: sys.exit("SANITY FAIL: a step failed or produced nothing: " + ", ".join(bad) + f" (see {out}/*.log and {out}/blind/*.log)")
+smoke = bool(os.environ.get("GATE_SMOKE"))
 json.dump(S, open(os.path.join(out, "summary.json"), "w"), indent=1)
 print(json.dumps(S))
 if mode == "--baseline": sys.exit(0)
@@ -105,8 +117,6 @@ chk("median cleanup s", S["cleanup_median_s"] <= 0.3, f"{S['cleanup_median_s']:.
 chk("longest notes s", S["notes_longest_s"] <= 120, f"{S['notes_longest_s']:.0f}", "<= 120")
 for name, ok, val, bar in rows: print(f"{'PASS' if ok else 'FAIL'} {name} {val} {bar}")
 print("MANUAL real speech A/B: Voozi Mini preferred or tie in >= 60% of pairs vs E4B (not scored here)")
-ok = all(r[1] for r in rows); print("GATE PASS" if ok else "GATE FAIL"); sys.exit(0 if ok else 1)
+ok = all(r[1] for r in rows); print(("SMOKE (not a real verdict) " if smoke else "") + ("GATE PASS" if ok else "GATE FAIL")); sys.exit(0 if ok else 1)
 PY
-RC=$?
-rm -rf "$SUB"
-exit $RC
+exit $?
