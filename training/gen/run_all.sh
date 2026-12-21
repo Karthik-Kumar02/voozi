@@ -1,6 +1,6 @@
 #!/bin/sh
 # Whole data pipeline, resumable: a stage is skipped when its output exists. Logs to $DATA/run.log.
-# Needs Ollama serving gemma4:12b (start it with OLLAMA_NUM_PARALLEL=2 if it allows). About 10 to 12 h.
+# Needs Ollama serving gemma4:12b (only for targets and meetings; selfcorrect is scripted) (start it with OLLAMA_NUM_PARALLEL=2 if it allows). About 10 to 12 h.
 # usage (from the repo root): sh training/gen/run_all.sh        DATA=other/dir to relocate the outputs
 set -eu
 REPO=$(cd "$(dirname "$0")/../.." && pwd); cd "$REPO"
@@ -26,8 +26,10 @@ if [ ! -s "$DATA/meetings.jsonl" ]; then
   log "done meetings"
 else log "skip meetings"; fi
 
+stage selfcorrect "$DATA/selfcorrect.jsonl" python3 -I training/gen/selfcorrect.py --n 700 --seed 21 --out "$DATA/selfcorrect.jsonl"
+if [ ! -s "$DATA/targets_all.jsonl" ]; then cat "$DATA/cleanup_targets.jsonl" "$DATA/selfcorrect.jsonl" > "$DATA/targets_all.jsonl"; fi
 stage contamination "$DATA/meetings_clean.jsonl" python3 -I training/gen/contamination.py \
-  --targets "$DATA/cleanup_targets.jsonl" --meetings "$DATA/meetings.jsonl" --out-dir "$DATA"
+  --targets "$DATA/targets_all.jsonl" --meetings "$DATA/meetings.jsonl" --out-dir "$DATA"
 stage build "$DATA/dev.jsonl" "$VPY" -I training/gen/build_dataset.py \
   --targets "$DATA/targets_clean.jsonl" --meetings "$DATA/meetings_clean.jsonl" --out-dir "$DATA"
 log "start template check"

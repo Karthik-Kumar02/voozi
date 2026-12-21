@@ -69,7 +69,10 @@ def pick_hints(t, rng):
 def cleanup_example(t, seed, get_prompt, think=""):
     rng = random.Random(f"{seed}-{t['id']}")
     mode, hints = pick_mode(t["lang"], rng), pick_hints(t, rng)
-    raw, target = corrupt.whisperize(t["target_roman"], rng, t["lang"], hints, deva=t.get("target_deva"))
+    if t.get("raw_roman"):  # scripted self-correction row: its raw side is already built; add fillers and dictionary mishearings only
+        raw, target = corrupt.whisperize(t["raw_roman"], rng, "en", hints, p_corr=0, p_fill=0.3, p_lower=0)[0], t["target_roman"]
+    else:
+        raw, target = corrupt.whisperize(t["target_roman"], rng, t["lang"], hints, deva=t.get("target_deva"))
     if mode == "hindi" and t.get("target_deva"):
         target = t["target_deva"]
     base = get_prompt(mode, [[d["term"], d["heard_as"]] for d in hints])
@@ -89,7 +92,7 @@ def cleanup_example(t, seed, get_prompt, think=""):
     msgs = [{"role": "system", "content": system}, {"role": "user", "content": user},
             {"role": "assistant", "content": think + target}]
     meta = {"id": t["id"], "job": "cleanup", "lang": t["lang"], "kind": t["kind"], "topic": t["topic"], "mode": mode,
-            "prompt": kind, "profile": profile, "hints": len(hints)}
+            "prompt": kind, "profile": profile, "hints": len(hints), "sc": t.get("sc", "")}
     return {"messages": msgs}, meta
 
 # ---- notes examples -------------------------------------------------------------------------------------------
@@ -164,6 +167,9 @@ def selftest():
         t = {"id": f"ct{i:05d}", "topic": topics[i % 60], "kind": "statement", "lang": langs[i % 4], "target_roman": f"Please call Anvitha about item {i}, she knows."}
         if t["lang"] == "hi": t["target_deva"] = f"\u0915\u0943\u092a\u092f\u093e \u0915\u0949\u0932 \u0915\u0930\u094b {i}\u0964"
         targets.append(t)
+    for i in range(40):  # scripted self-correction rows carry their own raw side
+        targets.append({"id": f"sc{i:05d}", "topic": f"selfcorrect-{i % 8}", "kind": "self-correction", "lang": "en", "sc": "pos",
+                        "target_roman": f"Send item {i} to Rohan.", "raw_roman": f"send item {i} to priya sorry to rohan"})
     meetings = []
     for i in range(60):
         n = 1 + i % 3
@@ -205,6 +211,7 @@ def selftest():
             assert u.startswith("<transcript>") == (m["prompt"] != "plain")
             if m["mode"] == "hindi" and m["lang"] == "hi": assert re.search("[\u0900-\u097f]", a)
             if m["lang"] != "hi": assert not re.search("[\u0900-\u097f]", a)
+            if m["sc"]: assert "Rohan" in a and "sorry" in u.lower() and "priya" in u.lower(), (u, a); continue
             if m["profile"] != "casual" and m["mode"] != "hindi": assert "item" in a
         # think fallback only prepends
         assert build(targets[:20], meetings[:3], d, 5, get, think="<think>\n\n</think>\n\n") and \

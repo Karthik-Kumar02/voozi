@@ -23,6 +23,10 @@ def main():
         out.append(table("by job", collections.Counter(m["job"] for m in meta), len(meta)))
         out.append(table("language", collections.Counter(m["lang"] for m in meta), len(meta)))
         out.append(table("cleanup kind", collections.Counter(m["kind"] for m in cl), len(cl)))
+        sc = [m for m in cl if m["kind"] == "self-correction"]
+        out.append(f"\n### self-correction (scripted)\n- rows: {len(sc)} ({100 * len(sc) / max(len(cl), 1):.1f}% of cleanup, {100 * len(sc) / max(len(meta), 1):.1f}% of all)\n"
+                   f"- positive (marker removed): {sum(m.get('sc') == 'pos' for m in sc)}, negative (marker words kept): {sum(m.get('sc') == 'neg' for m in sc)}\n"
+                   + "".join(f"- {lg}: {c}\n" for lg, c in sorted(collections.Counter(m['lang'] for m in sc).items())))
         out.append(table("cleanup language mode", collections.Counter(m["mode"] for m in cl), len(cl)))
         out.append(table("cleanup prompt mix", collections.Counter(m["prompt"] for m in cl), len(cl)))
         out.append(table("cleanup profile (planned and paraphrase)", collections.Counter(m["profile"] for m in cl if m["prompt"] != "plain"),
