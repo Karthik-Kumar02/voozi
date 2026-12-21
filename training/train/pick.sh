@@ -9,7 +9,7 @@
 set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd); TRAIN=$(cd "$HERE/.." && pwd); EVAL=$TRAIN/eval
 DATA=${DATA:-$TRAIN/data}; OUT=${OUT:-$TRAIN/out}; PORT=${PICK_PORT:-8097}; VPY=$TRAIN/.venv/bin/python
-RUNS=("$@"); [ ${#RUNS[@]} -gt 0 ] || RUNS=(r16-2e4 r32-2e4)
+RUNS=("$@"); [ ${#RUNS[@]} -gt 0 ] || RUNS=(r16-1e4 r32-1e4)
 CASES=$(mktemp -d "${TMPDIR:-/tmp}/voozi-pick.XXXXXX"); trap 'rm -rf "$CASES"' EXIT
 python3 -I "$EVAL/dev_to_cases.py" --data "$DATA" --out "$CASES"
 for r in "${RUNS[@]}"; do
