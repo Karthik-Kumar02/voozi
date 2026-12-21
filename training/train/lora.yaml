@@ -9,6 +9,7 @@ mask_prompt: true
 max_seq_length: 4096
 grad_checkpoint: true
 batch_size: __BATCH__
+grad_accumulation_steps: 2
 iters: __ITERS__
 seed: 7
 steps_per_eval: 200
