@@ -183,6 +183,49 @@ fn fixtures_parse_and_are_made_up_text() {
     }
 }
 
+#[test]
+fn fixtures_cover_every_tag() {
+    let cases = cases();
+    assert_eq!(cases.len(), 30);
+    for (tag, min) in [
+        ("long", 6),
+        ("wrong_comma", 6),
+        ("kept_comma", 6),
+        ("grammar", 5),
+        ("question", 4),
+        ("list", 3),
+        ("hinglish", 5),
+        ("one_sentence", 4),
+        ("dash", 2),
+        ("devanagari", 1),
+    ] {
+        let n = cases.iter().filter(|c| c.tags.iter().any(|t| t == tag)).count();
+        assert!(n >= min, "{tag}: {n} of {min}");
+    }
+}
+
+/// The profiles differ in punctuation only (Textbook also fixes grammar), and no version adds words.
+#[test]
+fn fixtures_are_consistent_across_profiles() {
+    for c in cases() {
+        let has = |tag: &str| c.tags.iter().any(|t| t == tag);
+        let natural = words(&c.natural);
+        assert_eq!(natural, words(&c.casual), "{}", c.raw);
+        assert_eq!(words(&c.textbook) == natural, !has("grammar"), "{}", c.raw);
+        let mut spoken = words(&c.raw.replace(['\u{2014}', '\u{2013}'], "-")).into_iter();
+        assert!(natural.iter().all(|w| spoken.any(|s| s == *w)), "words not in the raw: {}", c.raw);
+        assert!(comma_pairs(&c.casual).is_subset(&comma_pairs(&c.natural)), "{}", c.raw);
+        assert_eq!(has_dash(&c.raw), has("dash"), "{}", c.raw);
+        assert!(!has("long") || long_without_comma(&c.raw) == 1, "{}", c.raw);
+        assert_eq!(unmarked(&c.casual), has("one_sentence"), "{}", c.raw);
+        assert_eq!(c.natural.ends_with('?'), has("question"), "{}", c.raw);
+    }
+}
+
+fn unmarked(s: &str) -> bool {
+    !s.ends_with(['.', '?', '!', '।'])
+}
+
 /// Fed its own expected text, every profile meets every bar: the fixtures agree with the scorer.
 #[test]
 fn expected_versions_meet_their_own_bars() {
