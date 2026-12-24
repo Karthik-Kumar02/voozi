@@ -3,7 +3,7 @@
 use crate::dictionary::Dictionary;
 use crate::prompt::system_prompt;
 use crate::providers::{CleanupProvider, OllamaProvider, Skip};
-use crate::settings::Language;
+use crate::settings::{Language, Punctuation};
 use crate::swaps::{apply_heard_swaps, apply_swaps};
 use std::time::Duration;
 
@@ -126,4 +126,37 @@ pub fn finish_sentence_from(text: &str, raw: &str) -> String {
         Some(head) if asked && out != text => format!("{head}?"),
         _ => out,
     }
+}
+
+/// Em and en dashes out: a hyphen between digits, nothing at either end of the text, a space
+/// after another mark, else a comma.
+fn drop_dashes(text: &str) -> String {
+    let mut parts = text.split(['\u{2014}', '\u{2013}']);
+    let mut out = parts.next().unwrap_or_default().to_string();
+    for part in parts {
+        out.truncate(out.trim_end().len());
+        let right = part.trim_start();
+        match (out.chars().last(), right.chars().next()) {
+            (Some(a), Some(b)) if a.is_ascii_digit() && b.is_ascii_digit() => out.push('-'),
+            (None, _) | (_, None) => {}
+            (Some(',' | ';' | ':' | '.' | '!' | '?'), _) => out.push(' '),
+            _ => out.push_str(", "),
+        }
+        out.push_str(right);
+    }
+    out
+}
+
+/// The shared safety step on a model reply: no dashes, an end mark, a capital first letter and,
+/// under Casual, no full stop after a lone sentence.
+pub fn finish_punctuation(text: &str, raw: &str, profile: Punctuation) -> String {
+    let out = capitalize(&finish_sentence_from(&drop_dashes(text), raw));
+    if profile == Punctuation::Casual && let Some(head) = out.trim_end().strip_suffix(['.', '।']) {
+        let one_sentence = !head.chars().zip(head.chars().skip(1)).any(|(c, next)| is_end_mark(c) && next.is_whitespace());
+        // A dot inside the last word means an abbreviation ("p.m.") or an ellipsis: keep it.
+        if one_sentence && !head.split_whitespace().next_back().is_some_and(|w| w.contains('.')) {
+            return head.to_string();
+        }
+    }
+    out
 }

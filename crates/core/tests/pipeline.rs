@@ -3,12 +3,13 @@ use async_trait::async_trait;
 use common::dict;
 use serde_json::json;
 use voozi_core::dictionary::Dictionary;
-use voozi_core::pipeline::{clean, finish_sentence, finish_sentence_from, timeout_for};
+use voozi_core::pipeline::{clean, finish_punctuation, finish_sentence, finish_sentence_from, timeout_for};
 use voozi_core::prompt::system_prompt;
 use voozi_core::providers::{
     CleanupProvider, OllamaProvider, Skip, ollama_body, openai_body, parse_anthropic, parse_gemini, parse_ollama, parse_openai,
 };
 use voozi_core::settings::Language;
+use voozi_core::settings::Punctuation::{Casual, Natural, Textbook};
 use std::time::Duration;
 
 enum Fake {
@@ -269,4 +270,72 @@ fn finish_sentence_from_keeps_whispers_question_mark() {
     assert_eq!(finish_sentence_from("Thank you.", "Thank you?"), "Thank you.");
     // Without a `?` in the raw text the word lists decide, as before.
     assert_eq!(finish_sentence_from("bhai kal milte hain na", "bhai kal milte hain na"), "Bhai kal milte hain na.");
+}
+
+#[test]
+fn safety_step_adds_end_marks_for_every_profile() {
+    for p in [Textbook, Natural] {
+        assert_eq!(finish_punctuation("bhai kal milte hain na", "", p), "Bhai kal milte hain na.");
+        assert_eq!(finish_punctuation("what time is the meeting", "", p), "What time is the meeting?");
+        assert_eq!(finish_punctuation("मैं कल मार्केट जाऊंगा", "", p), "मैं कल मार्केट जाऊंगा।");
+        assert_eq!(finish_punctuation("So how have you been", "So how have you been?", p), "So how have you been?");
+    }
+    assert_eq!(finish_punctuation("kya hua", "", Casual), "Kya hua?");
+}
+
+#[test]
+fn safety_step_capitalizes_even_when_finished() {
+    assert_eq!(finish_punctuation("ship it on Friday.", "", Natural), "Ship it on Friday.");
+    assert_eq!(finish_punctuation("iPhone wala order aa gaya.", "", Natural), "iPhone wala order aa gaya.");
+}
+
+#[test]
+fn dashes_between_words_become_commas() {
+    assert_eq!(finish_punctuation("I was going to call \u{2014} then I forgot.", "", Natural), "I was going to call, then I forgot.");
+    assert_eq!(finish_punctuation("It works\u{2013}mostly.", "", Textbook), "It works, mostly.");
+    assert_eq!(finish_punctuation("Yes, \u{2014} sure.", "", Natural), "Yes, sure.");
+    assert_eq!(finish_punctuation("\u{2014} okay then", "", Natural), "Okay then.");
+    assert_eq!(finish_punctuation("okay then \u{2014}", "", Natural), "Okay then.");
+}
+
+#[test]
+fn dash_between_digits_becomes_hyphen() {
+    assert_eq!(finish_punctuation("Pages 10\u{2013}20 are done.", "", Natural), "Pages 10-20 are done.");
+    assert_eq!(finish_punctuation("We won 3 \u{2013} 1.", "", Casual), "We won 3-1");
+}
+
+#[test]
+fn casual_drops_only_a_lone_final_full_stop() {
+    assert_eq!(finish_punctuation("See you at 5.", "", Casual), "See you at 5");
+    assert_eq!(finish_punctuation("see you at 5", "", Casual), "See you at 5");
+    assert_eq!(finish_punctuation("मैं कल आऊंगा।", "", Casual), "मैं कल आऊंगा");
+    for s in ["See you at 5. Bring snacks.", "Are you coming?", "Wow!"] {
+        assert_eq!(finish_punctuation(s, "", Casual), s);
+    }
+    assert_eq!(finish_punctuation("See you at 5.", "", Natural), "See you at 5.");
+}
+
+#[test]
+fn casual_keeps_abbreviations_and_ellipses() {
+    for s in ["Meet at 5 p.m.", "It was made in the U.S.", "Wait..."] {
+        assert_eq!(finish_punctuation(s, "", Casual), s);
+    }
+}
+
+#[test]
+fn safety_step_never_touches_commas() {
+    let inputs = ["Hello, how are you", "ok so, um, yes", "main kal aaunga, pakka", "One, two, three, four."];
+    for p in [Textbook, Natural, Casual] {
+        for s in inputs {
+            let n = |t: &str| t.matches(',').count();
+            assert_eq!(n(&finish_punctuation(s, "", p)), n(s), "{p:?} {s}");
+        }
+    }
+}
+
+#[test]
+fn blank_text_is_left_alone() {
+    for s in ["", "  "] {
+        assert_eq!(finish_punctuation(s, "", Casual), s);
+    }
 }
