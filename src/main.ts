@@ -5,6 +5,7 @@ import { listen } from "@tauri-apps/api/event";
 import { collapse, drive, enter, flip, leave, reduceMotion, springsOf, wireControls } from "./motion";
 import { Spring } from "./spring";
 import { type MicList, loadMics, micOptions } from "./mics";
+import { type Profile, PROFILES, addRule, recentApps, removeRule, serially, sortedRules } from "./punctuation";
 import { GLOBE_WARNING, type ModelsStatus, gb, progressBar, startOnboarding } from "./onboarding";
 
 export type Settings = {
@@ -19,6 +20,8 @@ export type Settings = {
   speed: "best" | "fast" | null;
   builtin_offer_done: boolean;
   mic: string | null;
+  punctuation: Profile;
+  punctuation_apps: Record<string, Profile>;
 };
 type Entry = {
   word: string;
@@ -209,6 +212,67 @@ async function offerBuiltin() {
   });
 }
 
+// Settings writes, one at a time. Module-wide, because a re-render makes a new `save`.
+const queued = serially();
+type Patch = Partial<Settings> | ((cur: Settings) => Partial<Settings>);
+
+// The Punctuation group. It redraws on its own, so editing a rule leaves the rest of the page alone.
+async function renderPunctuation(box: HTMLElement, save: (patch: Patch) => Promise<void>) {
+  // Queued behind any pending save, so the list never shows a rule that is on its way out.
+  const [s, history] = await queued(() => Promise.all([invoke<Settings>("get_settings"), invoke<HistoryItem[]>("list_history")]));
+  const rules = s.punctuation_apps;
+  const newStyle = (d: Profile): Profile => (d === "casual" ? "natural" : "casual");
+  const row = ([name, profile]: [string, Profile]) =>
+    `<div class="r" data-app="${esc(name)}"><span class="grow">${esc(name)}</span><select aria-label="Style for ${esc(name)}">${options(PROFILES, profile)}</select><button aria-label="Remove rule for ${esc(name)}">Remove</button></div>`;
+  box.innerHTML = `
+    <h2 class="grp">Punctuation</h2>
+    <div class="card">
+      <label class="r"><span>Default style<small>Used in every app without its own rule.</small></span><select id="punct-default">${options(PROFILES, s.punctuation)}</select></label>
+    </div>
+    <h2 class="grp">App rules</h2>
+    <div class="card">
+      ${sortedRules(rules).map(row).join("") || `<div class="r muted">No app rules. Every app uses the default style.</div>`}
+      <form class="r">
+        <input class="grow" id="punct-app" list="punct-recent" placeholder="App name" aria-label="App name" autocomplete="off" spellcheck="false">
+        <datalist id="punct-recent">${recentApps(history, rules).map((a) => `<option value="${esc(a)}"></option>`).join("")}</datalist>
+        <select id="punct-new" aria-label="Style for the new rule">${options(PROFILES, newStyle(s.punctuation))}</select>
+        <button>Add app</button>
+      </form>
+    </div>
+    <p class="status">A browser counts as one app: its rule applies to every website.</p>`;
+  const input = box.querySelector<HTMLInputElement>("#punct-app")!;
+  const added = box.querySelector<HTMLSelectElement>("#punct-new")!;
+  box.querySelector<HTMLSelectElement>("#punct-default")!.addEventListener("change", (e) => {
+    const punctuation = (e.target as HTMLSelectElement).value as Profile;
+    added.value = newStyle(punctuation);
+    save({ punctuation });
+  });
+  box.querySelectorAll<HTMLElement>("[data-app]").forEach((el) => {
+    const name = el.dataset.app!;
+    el.querySelector("select")!.addEventListener("change", (e) => {
+      const profile = (e.target as HTMLSelectElement).value as Profile;
+      save((cur) => ({ punctuation_apps: addRule(cur.punctuation_apps, name, profile) }));
+    });
+    el.querySelector("button")!.addEventListener("click", async () => {
+      const gone = collapse(el);
+      await save((cur) => ({ punctuation_apps: removeRule(cur.punctuation_apps, name) }));
+      await gone;
+      renderPunctuation(box, save);
+    });
+  });
+  box.querySelector("form")!.addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const name = input.value.trim();
+    if (!name) return;
+    const profile = added.value as Profile;
+    input.value = ""; // a second Enter before the redraw adds nothing
+    await save((cur) => ({ punctuation_apps: addRule(cur.punctuation_apps, name, profile) }));
+    await renderPunctuation(box, save);
+    enter(box.querySelector(`[data-app="${CSS.escape(name)}"]`));
+    box.querySelector<HTMLInputElement>("#punct-app")!.focus();
+  });
+}
+
 function keyProvider(p: Settings["provider"]) {
   return p === "haiku" ? "anthropic" : p === "local" ? null : "gemini";
 }
@@ -226,6 +290,7 @@ async function renderSettings(root: HTMLElement) {
       <label class="r"><span>Microphone</span><select id="mic">${options(micOptions(mics, s.mic), s.mic ?? "")}</select></label>
     </div>
     <p id="globe" class="status bad"></p>
+    <div id="punct"></div>
     <h2 class="grp">Engine</h2>
     <div class="card">
       <label class="r"><span>Cleanup engine<small>${hint}</small></span><select id="provider">${options(PROVIDERS, choice(s))}</select></label>
@@ -247,18 +312,20 @@ async function renderSettings(root: HTMLElement) {
     </div>
     <p id="status" class="status"></p>`;
   const status = root.querySelector<HTMLElement>("#status");
-  const save = async (patch: Partial<Settings>, rerender = false) => {
-    try {
-      // Fresh copy: the banner, the Speed switch and the silent switch also change settings.
-      const cur = await invoke<Settings>("get_settings");
-      await invoke("set_settings", { settings: { ...cur, ...patch } });
-      Object.assign(s, patch);
-      flash(status, "Saved");
-      if (rerender) renderSettings(root);
-    } catch (e) {
-      flash(status, String(e), true);
-    }
-  };
+  const save = (change: Patch, rerender = false) =>
+    queued(async () => {
+      try {
+        // Fresh copy: the banner, the Speed switch and the silent switch also change settings.
+        const cur = await invoke<Settings>("get_settings");
+        const patch = typeof change === "function" ? change(cur) : change;
+        await invoke("set_settings", { settings: { ...cur, ...patch } });
+        Object.assign(s, patch);
+        flash(status, "Saved");
+        if (rerender) renderSettings(root);
+      } catch (e) {
+        flash(status, String(e), true);
+      }
+    });
   const val = (id: string) => root.querySelector<HTMLSelectElement>(id)!.value;
   root.querySelector("#language")!.addEventListener("change", () => save({ language: val("#language") as Settings["language"] }));
   root.querySelector("#mic")!.addEventListener("change", () => save({ mic: val("#mic") || null }));
@@ -319,6 +386,8 @@ async function renderSettings(root: HTMLElement) {
       flash(status, String(e), true);
     }
   });
+  // Last, and awaited, so the page fades in whole.
+  await renderPunctuation(root.querySelector<HTMLElement>("#punct")!, save);
 }
 
 async function renderDictionary(root: HTMLElement) {
