@@ -41,7 +41,7 @@ pub fn word_edits(a: &[String], b: &[String]) -> usize {
     row[b.len()]
 }
 
-fn sentences(s: &str) -> Vec<&str> {
+pub fn sentences(s: &str) -> Vec<&str> {
     let (mut out, mut start) = (Vec::new(), 0);
     let mut chars = s.char_indices().peekable();
     while let Some((i, c)) = chars.next() {
