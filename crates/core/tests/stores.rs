@@ -1,6 +1,6 @@
 use voozi_core::dictionary::Dictionary;
 use voozi_core::history::{History, HistoryItem};
-use voozi_core::settings::{Language, LocalEngineKind, ProviderKind, Settings};
+use voozi_core::settings::{Language, LocalEngineKind, ProviderKind, Punctuation, Settings, punctuation_presets};
 use voozi_core::store;
 
 fn item(at_ms: i64) -> HistoryItem {
@@ -309,4 +309,50 @@ fn old_windows_hotkey_loads_as_fn_and_saves_as_fn() {
     assert!(std::fs::read_to_string(&path).unwrap().contains(r#""hotkey": "Fn""#));
     std::fs::write(&path, json("RightAlt")).unwrap();
     assert_eq!(store::load::<Settings>(&path).unwrap().hotkey, "RightAlt");
+}
+
+#[test]
+fn punctuation_defaults_and_presets() {
+    let s = Settings::default();
+    assert_eq!(s.punctuation, Punctuation::Natural);
+    for app in ["Messages", "WhatsApp", "Slack", "Discord", "Telegram"] {
+        assert_eq!(s.punctuation_for(Some(app)), Punctuation::Casual, "{app}");
+    }
+    assert_eq!(s.punctuation_apps.len(), 5);
+}
+
+#[test]
+fn old_settings_file_gets_presets() {
+    // A settings file written before this piece: no punctuation fields.
+    let mut v = serde_json::to_value(Settings::default()).unwrap();
+    v.as_object_mut().unwrap().retain(|k, _| !k.starts_with("punctuation"));
+    let s: Settings = serde_json::from_value(v).unwrap();
+    assert_eq!(s.punctuation, Punctuation::Natural);
+    assert_eq!(s.punctuation_apps, punctuation_presets());
+}
+
+#[test]
+fn app_rule_matches_any_case() {
+    let s = Settings { punctuation: Punctuation::Textbook, ..Settings::default() };
+    assert_eq!(s.punctuation_for(Some("slack")), Punctuation::Casual);
+    assert_eq!(s.punctuation_for(Some(" WHATSAPP ")), Punctuation::Casual);
+    assert_eq!(s.punctuation_for(Some("Mail")), Punctuation::Textbook);
+}
+
+#[test]
+fn no_app_uses_default() {
+    let mut s = Settings { punctuation: Punctuation::Casual, ..Settings::default() };
+    s.punctuation_apps.clear();
+    assert_eq!(s.punctuation_for(None), Punctuation::Casual);
+    assert_eq!(s.punctuation_for(Some("")), Punctuation::Casual);
+}
+
+#[test]
+fn emptied_app_rules_stay_empty() {
+    let mut s = Settings::default();
+    s.punctuation_apps.clear();
+    s.punctuation = Punctuation::Textbook;
+    let back: Settings = serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
+    assert!(back.punctuation_apps.is_empty());
+    assert_eq!(back, s);
 }
