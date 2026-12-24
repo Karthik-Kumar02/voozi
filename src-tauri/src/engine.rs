@@ -3,7 +3,7 @@
 use crate::commands::api_key;
 use crate::local_engine::{EngineStatus, LocalEngine};
 use async_trait::async_trait;
-use voozi_core::asr::{Transcriber, WhisperAsr};
+use voozi_core::asr::{Heard, Transcriber, WhisperAsr};
 use voozi_core::providers::{CleanupProvider, GeminiProvider, HaikuProvider, OllamaProvider, Skip};
 use voozi_core::settings::{Language, ProviderKind, Settings};
 use std::path::PathBuf;
@@ -109,5 +109,10 @@ impl LazyAsr {
 impl Transcriber for LazyAsr {
     fn transcribe(&self, samples_16k: &[f32], lang: Language) -> anyhow::Result<String> {
         self.with_model(|asr| asr.transcribe(samples_16k, lang))
+    }
+
+    // Without this the trait's default would run, which never asks.
+    fn hear(&self, samples_16k: &[f32], lang: Language) -> anyhow::Result<Heard> {
+        self.with_model(|asr| asr.hear(samples_16k, lang))
     }
 }

@@ -1,10 +1,10 @@
 //! Meaning flips: Whisper, unsure of a short Hindi word, writes a near-sound
 //! that reverses the sentence (नहीं heard as ने). On the clip that showed it the
 //! flipped token had p 0.57; beam search and prompt edits fixed it only by
-//! breaking other clips. So the app watches a few words and listens to an unsure
-//! one again. These are the pure parts: no model, no OS.
+//! breaking other clips, and listening to the spot again rarely found the word.
+//! So the app watches a few words and, when unsure of one, offers its partner.
+//! These are the pure parts: no model, no OS.
 use crate::swaps::is_boundary;
-use std::ops::Range;
 
 pub struct Watch {
     /// Devanagari, as Whisper writes it.
@@ -36,34 +36,26 @@ pub fn watch_entry(word: &str) -> Option<&'static Watch> {
     WATCH.iter().find(|w| w.word == word || w.roman.iter().any(|r| r.eq_ignore_ascii_case(word)))
 }
 
-// Calibration knobs, tuned against the clip gate (tests/flips_bench.rs).
+/// Calibration knob: a watched word less certain than this is asked about.
 pub const UNSURE_BELOW: f32 = 0.75;
-pub const MAX_RECHECKS: usize = 2;
-pub const PAD_S: f32 = 1.5;
-pub const RECHECK_MIN_S: f32 = 10.0;
-pub const ALIGN_S: f32 = 1.0;
 
 /// `UNSURE_BELOW`, unless VOOZI_UNSURE_BELOW overrides it for a hand check.
 pub fn unsure_below() -> f32 {
     std::env::var("VOOZI_UNSURE_BELOW").ok().and_then(|v| v.parse().ok()).unwrap_or(UNSURE_BELOW)
 }
 
-/// One Whisper token. Times are in centiseconds, as whisper.cpp gives them.
+/// One Whisper token.
 #[derive(Debug, Clone)]
 pub struct Tok {
     pub bytes: Vec<u8>,
     pub p: f32,
-    pub t0: i64,
-    pub t1: i64,
 }
 
-/// One spoken word. Times are in seconds.
+/// One spoken word.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Word {
     pub text: String,
     pub p: f32,
-    pub t0: f32,
-    pub t1: f32,
 }
 
 /// Joins tokens into words: a leading space starts a new one. Bytes are joined
@@ -90,33 +82,37 @@ pub fn words_from_tokens(toks: &[Tok]) -> Vec<Word> {
                 })
                 .map(|t| t.p)
                 .fold(1.0, f32::min);
-            Some(Word { text: text.into(), p, t0: group[0].t0 as f32 / 100.0, t1: group.last()?.t1 as f32 / 100.0 })
+            Some(Word { text: text.into(), p })
         })
         .collect()
 }
 
-/// Indices of the words worth a second listen, least certain first.
-pub fn unsure(words: &[Word], threshold: f32) -> Vec<usize> {
-    let mut found: Vec<usize> = (0..words.len())
-        .filter(|&i| {
-            let w = &words[i];
-            w.p < threshold && watch_entry(&w.text).is_some_and(|e| e.word == w.text && !e.partners.is_empty())
-        })
-        .collect();
-    found.sort_by(|&a, &b| words[a].p.total_cmp(&words[b].p));
-    found.truncate(MAX_RECHECKS);
-    found
+/// A watched word Whisper was unsure of, to be offered for a swap.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Ask {
+    /// Devanagari, as Whisper wrote it.
+    pub heard: String,
+    /// The near-sound it may have been.
+    pub meant: String,
+    /// Which `heard` this is, counting from 0 among the same words of the transcript.
+    pub nth: usize,
 }
 
-/// The stretch to listen to again, in seconds, clamped to the recording.
-pub fn window(t0: f32, t1: f32, total_s: f32) -> (f32, f32) {
-    ((t0 - PAD_S).max(0.0), (t1 + PAD_S).min(total_s))
-}
-
-/// `w` as indices into 16 kHz samples; never out of bounds or inverted.
-pub fn sample_range(w: (f32, f32), n_samples: usize) -> Range<usize> {
-    let at = |s: f32| ((s * 16_000.0) as usize).min(n_samples);
-    at(w.0)..at(w.1).max(at(w.0))
+/// The least certain partnered watch word below `threshold`, if any. None when
+/// `words` and `text` disagree on how often it occurs: `nth` would be a guess.
+pub fn ask_for(text: &str, words: &[Word], threshold: f32) -> Option<Ask> {
+    let (at, word, entry) = words
+        .iter()
+        .enumerate()
+        .filter(|(_, w)| w.p < threshold)
+        .filter_map(|(i, w)| Some((i, w, watch_entry(&w.text).filter(|e| e.word == w.text && !e.partners.is_empty())?)))
+        .min_by(|a, b| a.1.p.total_cmp(&b.1.p))?;
+    let same = |w: &&Word| w.text == word.text;
+    (words.iter().filter(same).count() == count_words(text, &[entry.word])).then(|| Ask {
+        heard: entry.word.into(),
+        meant: entry.partners[0].into(),
+        nth: words[..at].iter().filter(same).count(),
+    })
 }
 
 /// Byte offset and core (edge punctuation stripped) of each word equal to one of `forms`.

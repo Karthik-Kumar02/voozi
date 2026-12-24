@@ -3,8 +3,9 @@
 //! VOOZI_MODEL=<ggml Whisper model> FLIPS_CLIPS=<folder with refs.tsv and <id>.wav>
 //! refs.tsv lines: id<TAB>english|hindi|hinglish<TAB>reference text
 //! FLIPS_SAVE=<file> writes the rows; FLIPS_BASELINE=<file> asserts against saved rows;
-//! FLIPS_MUST_FIX=<id,id> requires every watch word of those clips to be right under Auto.
-//! Row: id setting lang cer watch_bits text_hash main_ms rechecks recheck_ms asked
+//! FLIPS_MUST_FIX=<id,id> requires those clips to be asked about under Auto.
+//! Row: id setting lang cer watch_bits text_hash main_ms asked
+//! `ASK <id> <setting> wrong <bool>`: whether the reference has the asked word less often than heard.
 //! Privacy: clips may be private recordings. Only ids, numbers and hashes are ever printed
 //! or saved, never reference or heard text.
 //!
@@ -25,7 +26,6 @@ use voozi_core::settings::Language;
 const CER_SLACK: f32 = 1.0;
 const MAIN_SLACK: f64 = 1.05;
 const MAIN_NOISE_MS: f64 = 200.0;
-const RECHECK_BUDGET_MS: u64 = 500;
 
 struct Row {
     id: String,
@@ -35,34 +35,29 @@ struct Row {
     watch_bits: String,
     text_hash: String,
     main_ms: u64,
-    rechecks: usize,
-    recheck_ms: u64,
     asked: bool,
 }
 
 impl Row {
     fn to_tsv(&self) -> String {
         format!(
-            "{}\t{}\t{}\t{:.1}\t{}\t{}\t{}\t{}\t{}\t{}",
-            self.id, self.setting, self.lang, self.cer, self.watch_bits, self.text_hash,
-            self.main_ms, self.rechecks, self.recheck_ms, self.asked
+            "{}\t{}\t{}\t{:.1}\t{}\t{}\t{}\t{}",
+            self.id, self.setting, self.lang, self.cer, self.watch_bits, self.text_hash, self.main_ms, self.asked
         )
     }
 
     fn from_tsv(line: &str) -> Row {
         let c: Vec<&str> = line.split('\t').collect();
-        assert_eq!(c.len(), 10, "bad row: {line}");
+        let [id, setting, lang, cer, watch_bits, text_hash, main_ms, .., asked] = c[..] else { panic!("bad row: {line}") };
         Row {
-            id: c[0].into(),
-            setting: c[1].into(),
-            lang: c[2].into(),
-            cer: c[3].parse().unwrap(),
-            watch_bits: c[4].into(),
-            text_hash: c[5].into(),
-            main_ms: c[6].parse().unwrap(),
-            rechecks: c[7].parse().unwrap(),
-            recheck_ms: c[8].parse().unwrap(),
-            asked: c[9].parse().unwrap(),
+            id: id.into(),
+            setting: setting.into(),
+            lang: lang.into(),
+            cer: cer.parse().unwrap(),
+            watch_bits: watch_bits.into(),
+            text_hash: text_hash.into(),
+            main_ms: main_ms.parse().unwrap(),
+            asked: asked.parse().unwrap(),
         }
     }
 }
@@ -99,11 +94,11 @@ fn gate(base: &[Row], new: &[Row], must_fix: &[&str]) -> Vec<String> {
         if n.watch_bits.len() != b.watch_bits.len() || b.watch_bits.chars().zip(n.watch_bits.chars()).any(|p| p == ('1', '0')) {
             bad.push(format!("{at}: watch bits {} were {}", n.watch_bits, b.watch_bits));
         }
-        if n.rechecks == 0 && (n.text_hash != b.text_hash || n.recheck_ms != 0) {
-            bad.push(format!("{at}: nothing re-listened, but hash {} was {}, recheck_ms {}", n.text_hash, b.text_hash, n.recheck_ms));
+        if n.text_hash != b.text_hash {
+            bad.push(format!("{at}: hash {} was {}", n.text_hash, b.text_hash));
         }
-        if n.recheck_ms > RECHECK_BUDGET_MS * n.rechecks as u64 {
-            bad.push(format!("{at}: recheck_ms {} over budget for {} rechecks", n.recheck_ms, n.rechecks));
+        if n.setting == "english" && n.asked {
+            bad.push(format!("{at}: asked under English"));
         }
     }
     for b in base.iter().filter(|b| !new.iter().any(|n| same(b, n))) {
@@ -115,9 +110,8 @@ fn gate(base: &[Row], new: &[Row], must_fix: &[&str]) -> Vec<String> {
         bad.push(format!("main_ms sum {} over {limit:.0}", sum(new)));
     }
     for id in must_fix {
-        let fixed = new.iter().any(|r| r.id == *id && r.setting == "auto" && !r.watch_bits.is_empty() && !r.watch_bits.contains('0'));
-        if !fixed {
-            bad.push(format!("{id}: a watch word is still wrong or missing under auto"));
+        if !new.iter().any(|r| r.id == *id && r.setting == "auto" && r.asked) {
+            bad.push(format!("{id}: not asked under auto"));
         }
     }
     bad
@@ -149,8 +143,13 @@ fn flips_gate() {
         }
         for (name, lang) in [("auto", Language::Auto), (setting, own)] {
             let t = Instant::now();
-            let text = asr.transcribe(&pcm, lang).unwrap();
+            let heard = asr.hear(&pcm, lang).unwrap();
             let main_ms = t.elapsed().as_millis() as u64;
+            let text = heard.text;
+            if let Some(a) = &heard.ask {
+                let word = [a.heard.as_str()];
+                println!("ASK {id} {name} wrong {}", count_words(&text, &word) > count_words(reference, &word));
+            }
             let row = Row {
                 id: id.into(),
                 setting: name.into(),
@@ -159,9 +158,7 @@ fn flips_gate() {
                 watch_bits: watch_bits(reference, &text),
                 text_hash: Sha256::digest(text.as_bytes()).iter().take(6).map(|b| format!("{b:02x}")).collect(),
                 main_ms,
-                rechecks: 0,
-                recheck_ms: 0,
-                asked: false,
+                asked: heard.ask.is_some(),
             };
             println!("CLIP {}", row.to_tsv());
             rows.push(row);
@@ -170,12 +167,11 @@ fn flips_gate() {
     assert!(!rows.is_empty(), "no clips in refs.tsv");
     let bits = || rows.iter().flat_map(|r| r.watch_bits.chars());
     println!(
-        "FLIPS n {} mean_cer {:.2} watch_ok {}/{} rechecks {} asked {}",
+        "FLIPS n {} mean_cer {:.2} watch_ok {}/{} asked {}",
         rows.len(),
         rows.iter().map(|r| r.cer).sum::<f32>() / rows.len() as f32,
         bits().filter(|&c| c == '1').count(),
         bits().count(),
-        rows.iter().map(|r| r.rechecks).sum::<usize>(),
         rows.iter().filter(|r| r.asked).count()
     );
     if let Ok(path) = std::env::var("FLIPS_SAVE") {
@@ -202,20 +198,29 @@ fn watch_bits_count_each_word() {
 
 #[test]
 fn gate_flags_each_rule() {
-    let r = |id: &str, lang: &str, cer: f32, bits: &str, hash: &str, rechecks: usize, recheck_ms: u64| Row {
+    let r = |id: &str, lang: &str, cer: f32, bits: &str, hash: &str, asked: bool| Row {
         id: id.into(), setting: "auto".into(), lang: lang.into(), cer, watch_bits: bits.into(),
-        text_hash: hash.into(), main_ms: 1400, rechecks, recheck_ms, asked: false,
+        text_hash: hash.into(), main_ms: 1400, asked,
     };
-    let base = [r("a", "hi", 10.0, "10", "aaa", 0, 0), r("hg1", "en", 12.0, "0", "bbb", 0, 0)];
-    assert!(gate(&base, &[r("a", "hi", 10.9, "11", "ccc", 1, 450), r("hg1", "en", 9.0, "1", "ddd", 1, 400)], &["hg1"]).is_empty());
-    assert_eq!(gate(&base, &[r("a", "en", 10.0, "10", "aaa", 0, 0), r("hg1", "en", 12.0, "0", "bbb", 0, 0)], &[]).len(), 1);
-    assert_eq!(gate(&base, &[r("a", "hi", 11.5, "00", "aaa", 0, 0), r("hg1", "en", 12.0, "0", "zzz", 0, 0)], &["hg1"]).len(), 4);
-    assert_eq!(gate(&base, &[r("a", "hi", 10.0, "10", "ccc", 1, 900), r("hg1", "en", 12.0, "0", "bbb", 0, 0)], &[]).len(), 1);
+    let base = [r("a", "hi", 10.0, "10", "aaa", false), r("hg1", "en", 12.0, "0", "bbb", false)];
+    let same = || r("a", "hi", 10.0, "10", "aaa", false);
+    let hg1 = || r("hg1", "en", 12.0, "0", "bbb", true);
+    assert!(gate(&base, &[same(), hg1()], &["hg1"]).is_empty());
+    assert_eq!(gate(&base, &[r("a", "en", 10.0, "10", "aaa", false), hg1()], &[]).len(), 1);
+    assert_eq!(gate(&base, &[r("a", "hi", 10.0, "10", "ccc", false), hg1()], &[]).len(), 1);
+    // Worse CER, a lost watch word, changed text, and a clip that must ask but did not.
+    assert_eq!(gate(&base, &[r("a", "hi", 11.5, "00", "ccc", false), r("hg1", "en", 12.0, "0", "bbb", false)], &["hg1"]).len(), 4);
+}
+
+#[test]
+fn gate_forbids_asking_under_english() {
+    let row = |asked: &str| Row::from_tsv(&format!("e\tenglish\t-\t0.0\t\taaa\t900\t{asked}"));
+    assert_eq!(gate(&[row("false")], &[row("true")], &[]).len(), 1);
 }
 
 #[test]
 fn gate_flags_slow_runs_and_missing_rows() {
-    let line = |id: &str, ms: u64| format!("{id}\tauto\t-\t0.0\t\taaa\t{ms}\t0\t0\tfalse");
+    let line = |id: &str, ms: u64| format!("{id}\tauto\t-\t0.0\t\taaa\t{ms}\tfalse");
     let rows = |l: &[(&str, u64)]| l.iter().map(|&(id, ms)| Row::from_tsv(&line(id, ms))).collect::<Vec<_>>();
     let base = rows(&[("a", 1000), ("b", 1000)]);
     assert!(gate(&base, &rows(&[("a", 1300), ("b", 1000)]), &[]).is_empty());
@@ -226,8 +231,11 @@ fn gate_flags_slow_runs_and_missing_rows() {
 
 #[test]
 fn rows_round_trip_and_clips_parse() {
-    let line = "hg1\tauto\ten\t12.0\t10\tabcdef012345\t1400\t1\t420\ttrue";
+    let line = "hg1\tauto\ten\t12.0\t10\tabcdef012345\t1400\ttrue";
     assert_eq!(Row::from_tsv(line).to_tsv(), line);
+    // Baselines saved before the second listen was dropped carry two more columns.
+    let old = "hg1\tauto\ten\t12.0\t10\tabcdef012345\t1400\t0\t0\ttrue";
+    assert_eq!(Row::from_tsv(old).to_tsv(), line);
     let clips = include_str!("fixtures/flips/clips.tsv");
     assert!(clips.lines().count() >= 24);
     for l in clips.lines() {
