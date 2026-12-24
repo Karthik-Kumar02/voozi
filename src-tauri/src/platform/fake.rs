@@ -14,6 +14,7 @@ pub struct FakePlatform {
     app_fails: AtomicBool,
     paste_fails: AtomicBool,
     caret: Mutex<Option<Caret>>,
+    caret_after_paste: Mutex<Option<Caret>>,
     /// The focused field's text, for selections.
     document: Mutex<String>,
     selections: Mutex<Vec<String>>,
@@ -32,6 +33,7 @@ impl FakePlatform {
             app_fails: AtomicBool::new(false),
             paste_fails: AtomicBool::new(false),
             caret: Mutex::new(None),
+            caret_after_paste: Mutex::new(None),
             document: Mutex::new(String::new()),
             selections: Mutex::new(vec![]),
             placed: Mutex::new(vec![]),
@@ -55,6 +57,11 @@ impl FakePlatform {
 
     pub fn set_caret(&self, caret: Option<Caret>) {
         *self.caret.lock().unwrap() = caret;
+    }
+
+    /// Where the next paste leaves the caret.
+    pub fn set_caret_after_paste(&self, caret: Caret) {
+        *self.caret_after_paste.lock().unwrap() = Some(caret);
     }
 
     pub fn set_document(&self, text: &str) {
@@ -110,6 +117,9 @@ impl Platform for FakePlatform {
             return PasteOutcome::Copied;
         }
         self.pastes.lock().unwrap().push(text.into());
+        if let Some(caret) = self.caret_after_paste.lock().unwrap().take() {
+            self.set_caret(Some(caret));
+        }
         PasteOutcome::Pasted
     }
     fn accessibility_trusted(&self, _prompt: bool) -> bool {

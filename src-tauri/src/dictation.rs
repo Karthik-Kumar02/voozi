@@ -4,7 +4,7 @@ use crate::capture::{notice_once, MicEvent, Recorder};
 use crate::gesture::{Action, Gesture, Input};
 use crate::hotkey::HotkeyEvent;
 use crate::observe::observe;
-use crate::platform::{Caret, ClipboardSnapshot, PasteOutcome, Platform, insert_into, paste_restoring};
+use crate::platform::{Caret, ClipboardSnapshot, PasteOutcome, Platform, insert_into, paste_over};
 use serde_json::{Value, json};
 use voozi_core::asr::Transcriber;
 use voozi_core::audio::{auto_level, rms, speech_level_db, to_16k_mono};
@@ -145,11 +145,10 @@ impl Deps {
             && !platform.secure_input()
         {
             let was = platform.focused_field().map(|f| f.value).unwrap_or_default();
-            if platform.select_before_caret(caret, &offer.pasted) {
-                if paste_restoring(platform, &offer.corrected, &was) == PasteOutcome::Pasted {
-                    return "swapped";
-                }
-                platform.place_caret(caret);
+            if platform.select_before_caret(caret, &offer.pasted)
+                && paste_over(platform, caret, &offer.pasted, &offer.corrected, &was)
+            {
+                return "swapped";
             }
         }
         platform.restore_clipboard(ClipboardSnapshot::Text(offer.corrected));
@@ -327,6 +326,17 @@ pub async fn learn_after(
 /// Emits a Tauri event (name, payload); a plain function so the flow stays testable.
 pub type Emit = Arc<dyn Fn(&str, Value) + Send + Sync>;
 
+/// What the pill says once the text is pasted. The Swap question would cover a notice, so with
+/// one to show there is no offer.
+fn after_paste(skipped: Option<Skip>, paused: bool, notice: Option<&str>, offer: Option<Offer>) -> (Option<&str>, Option<Offer>) {
+    let message = match skipped {
+        Some(_) if paused => Some("Cleanup paused, typing raw text"),
+        Some(why) => Some(why.message()),
+        None => notice,
+    };
+    (message, offer.filter(|_| message.is_none()))
+}
+
 fn overlay(emit: &Emit, state: &str, message: Option<&str>) {
     emit("overlay-state", json!({ "state": state, "message": message }));
 }
@@ -443,16 +453,8 @@ fn run(
                     warm.store(true, Ordering::SeqCst);
                     let (at_ms, element_id, text, offer) = match outcome {
                         Outcome::Inserted { text, skipped, at_ms, element_id, offer } => {
-                            match skipped {
-                                Some(_) if deps.provider.paused() => {
-                                    overlay(&emit, "error", Some("Cleanup paused, typing raw text"))
-                                }
-                                Some(why) => overlay(&emit, "error", Some(why.message())),
-                                None => match &notice {
-                                    Some(n) => overlay(&emit, "error", Some(n)),
-                                    None => overlay(&emit, "hidden", None),
-                                },
-                            }
+                            let (message, offer) = after_paste(skipped, deps.provider.paused(), notice.as_deref(), offer);
+                            overlay(&emit, if message.is_some() { "error" } else { "hidden" }, message);
                             (at_ms, element_id, text, offer)
                         }
                         Outcome::Copied { .. } => return overlay(&emit, "error", Some("Copied, paste it anywhere")),
@@ -1011,6 +1013,59 @@ pub(crate) mod tests {
         assert_copied(&d, &p, at);
         assert_eq!(p.selections(), [NE]);
         assert_eq!(p.placed(), [caret]);
+    }
+
+    #[tokio::test]
+    async fn swap_says_copied_when_the_field_never_changes() {
+        let (p, caret) = swap_field();
+        let d = deps_heard(p.clone(), heard(NE));
+        let (at, offer) = offered(&d).await;
+        d.store_offer(at, offer);
+        // The paste is sent, but the field keeps showing the old text.
+        assert_eq!(d.swap(at), "copied");
+        assert_eq!(p.pastes(), [format!(" {NE}"), NAHIN.to_string()]);
+        assert_eq!(p.placed(), [caret], "nothing stays selected");
+        assert_eq!(clip(&p), NAHIN, "a paste may still be on its way: not the old clipboard");
+    }
+
+    #[tokio::test]
+    async fn swap_waits_for_a_late_field_but_not_for_ever() {
+        for (reads, want, held) in [(10, "swapped", "mine"), (40, "copied", NAHIN)] {
+            let (p, _) = swap_field();
+            let d = deps_heard(p.clone(), heard(NE));
+            let (at, offer) = offered(&d).await;
+            d.store_offer(at, offer);
+            let mut fields = vec![field(&format!("{BEFORE} {NE}"), 1); reads];
+            fields.push(field(&format!("{BEFORE} {NAHIN}"), 1));
+            p.set_fields(fields);
+            assert_eq!(d.swap(at), want, "after {reads} reads");
+            assert_eq!(clip(&p), held, "after {reads} reads");
+        }
+    }
+
+    #[tokio::test]
+    async fn swap_is_confirmed_by_the_caret_when_the_field_hides_its_text() {
+        let (p, caret) = swap_field();
+        let d = deps_heard(p.clone(), heard(NE));
+        let (at, offer) = offered(&d).await;
+        d.store_offer(at, offer);
+        p.set_fields(vec![field("", 1)]);
+        let offset = caret.offset - NE.encode_utf16().count() + NAHIN.encode_utf16().count();
+        p.set_caret_after_paste(Caret { offset, ..caret });
+        assert_eq!(d.swap(at), "swapped");
+        assert_eq!(clip(&p), "mine");
+    }
+
+    #[test]
+    fn the_swap_question_never_covers_a_notice() {
+        let offer = Offer { heard: "a".into(), meant: "b".into(), pasted: "a".into(), corrected: "b".into(), caret: None };
+        assert_eq!(after_paste(None, false, None, Some(offer.clone())), (None, Some(offer.clone())));
+        for (skipped, paused, notice) in
+            [(Some(Skip::TooSlow), false, None), (Some(Skip::EngineError), true, None), (None, false, Some("Mic not found"))]
+        {
+            let (message, kept) = after_paste(skipped, paused, notice, Some(offer.clone()));
+            assert!(message.is_some() && kept.is_none(), "{skipped:?} {notice:?}");
+        }
     }
 
     #[tokio::test]

@@ -94,27 +94,32 @@ const PASTE_POLL: Duration = Duration::from_millis(50);
 const PASTE_UNREADABLE: Duration = Duration::from_millis(500);
 const PASTE_MAX: Duration = Duration::from_secs(1);
 
-/// Wait until the pasted text shows up in the field, so the clipboard is not
-/// restored before a slow app has read it (it could paste the old clipboard).
-/// `was` is the field before the paste: it may have held `text` already (the same
-/// sentence earlier, or one that only loses a letter in a swap).
-fn wait_for_paste(platform: &dyn Platform, text: &str, was: &str) {
+/// Wait until `landed` sees the paste in the focused field, so the clipboard is not restored
+/// before a slow app has read it (it could paste the old clipboard). False when it never did.
+/// A field that shows no text at all is given up on after `unreadable`.
+fn wait_for_paste(platform: &dyn Platform, unreadable: Duration, landed: impl Fn(&FieldText) -> bool) -> bool {
     let start = platform.now();
     platform.sleep(PASTE_SETTLE);
     let mut readable = false;
     loop {
         if let Some(f) = platform.focused_field() {
-            if f.value != was && f.value.contains(text) {
-                return;
+            if landed(&f) {
+                return true;
             }
             readable |= !f.value.is_empty();
         }
         let waited = platform.now() - start;
-        if waited >= PASTE_MAX || (!readable && waited >= PASTE_UNREADABLE) {
-            return;
+        if waited >= PASTE_MAX || (!readable && waited >= unreadable) {
+            return false;
         }
         platform.sleep(PASTE_POLL);
     }
+}
+
+/// The field changed and holds `text`. `was`, the field before the paste, may have held `text`
+/// already (the same sentence earlier, or a swap that only drops a letter).
+fn shows(f: &FieldText, text: &str, was: &str) -> bool {
+    f.value != was && f.value.contains(text)
 }
 
 /// Insert `text` into the focused field (spec s3). Password fields and secure
@@ -143,21 +148,42 @@ pub fn insert_into(platform: &dyn Platform, text: &str) -> (PasteOutcome, Option
     let needs_space = field.value.chars().last().is_some_and(|c| !c.is_whitespace());
     let text = if needs_space { format!(" {text}") } else { text.to_string() };
     eprintln!("timing: field read {field_ms} ms");
-    (paste_restoring(platform, &text, ""), Some(field))
+    (paste_restoring(platform, &text, &field.value), Some(field))
 }
 
-/// Paste `text`, then put the user's clipboard back once the field has it.
-pub fn paste_restoring(platform: &dyn Platform, text: &str, was: &str) -> PasteOutcome {
+/// Paste `text`, then put the user's clipboard back once the field has it, or after a while.
+fn paste_restoring(platform: &dyn Platform, text: &str, was: &str) -> PasteOutcome {
     let t = Instant::now();
     let before = platform.snapshot_clipboard();
     let outcome = platform.paste(text);
     let sent = t.elapsed().as_millis();
     if outcome == PasteOutcome::Pasted {
-        wait_for_paste(platform, text.trim(), was);
+        wait_for_paste(platform, PASTE_UNREADABLE, |f| shows(f, text.trim(), was));
         platform.restore_clipboard(before);
     }
     eprintln!("timing: paste sent {sent} ms, landed+restored {} ms", t.elapsed().as_millis());
     outcome
+}
+
+/// Paste `corrected` over `pasted`, selected just before `caret`. True once the field or the caret
+/// shows it, and only then is the user's clipboard put back: an unconfirmed paste may still be on
+/// its way, so `corrected` stays on the clipboard and nothing is left selected.
+pub fn paste_over(platform: &dyn Platform, caret: Caret, pasted: &str, corrected: &str, was: &str) -> bool {
+    let units = |s: &str| s.encode_utf16().count();
+    // Where the caret lands. The offset it already had proves nothing.
+    let end = (caret.offset + units(corrected)).checked_sub(units(pasted)).filter(|&end| end != caret.offset);
+    let before = platform.snapshot_clipboard();
+    let landed = platform.paste(corrected) == PasteOutcome::Pasted
+        && wait_for_paste(platform, PASTE_MAX, |f| {
+            f.element_id == caret.element_id
+                && (shows(f, corrected, was) || end.is_some_and(|offset| platform.caret() == Some(Caret { offset, ..caret })))
+        });
+    if landed {
+        platform.restore_clipboard(before);
+    } else {
+        platform.place_caret(caret);
+    }
+    landed
 }
 
 #[cfg(test)]
@@ -266,6 +292,26 @@ mod tests {
         assert_eq!(p.slept(), Duration::from_millis(250));
     }
 
+    /// The field already ends with the same sentence: nothing has landed until it changes.
+    #[test]
+    fn insert_does_not_take_old_text_for_the_paste() {
+        let old = field("Yes.", false);
+        let p = FakePlatform::new(vec![old.clone(), old.clone(), old, field("Yes. Yes.", false)]);
+        insert(&p, "Yes.");
+        assert_eq!(p.slept(), Duration::from_millis(250));
+    }
+
+    /// Same length: the caret sits where it sat, which proves nothing.
+    #[test]
+    fn paste_over_does_not_trust_a_caret_that_would_not_move() {
+        let p = FakePlatform::new(vec![field("kal", false)]);
+        let caret = Caret { element_id: 7, offset: 3 };
+        p.set_caret(Some(caret));
+        assert!(!paste_over(&p, caret, "kal", "aaj", "kal"));
+        assert_eq!(p.placed(), [caret]);
+        assert_eq!(clip_text(&p).as_deref(), Some("aaj"));
+    }
+
     #[test]
     fn units_before_counts_utf16() {
         // Four Devanagari units, a space, and two for the emoji.
@@ -276,8 +322,10 @@ mod tests {
         assert_eq!(units_before(6, ""), None);
     }
 
+    /// Only the fake: the real `select_before_caret` needs Accessibility permission and a focused
+    /// text field in another app, so the hand check alone covers it.
     #[test]
-    fn fake_selection_checks_caret_and_text() {
+    fn the_fake_platform_selects_only_matching_text_at_its_caret() {
         let p = FakePlatform::new(vec![None]);
         let text = "\u{1F600} \u{092E}\u{0948}\u{0902} \u{0928}\u{0947}";
         let caret = Caret { element_id: 7, offset: text.encode_utf16().count() };
