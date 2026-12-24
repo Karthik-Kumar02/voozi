@@ -3,8 +3,9 @@
 # Runs the live cleanup checks on one MLX model (Voozi Mini) under each punctuation profile.
 # It starts src-tauri/engines/mac/voozi-engine on an APFS clone of the folder (the original is only
 # read), and stops it and deletes the clone on any exit, Ctrl-C included.
-# The spike check is judged from its SUMMARY line against the approved Mini bar: pass >= 14/15, and
-# under textbook and natural final punctuation >= 14/15. The other checks are judged by exit code.
+# Checks: spike_cases, punct_bench and instruct_bench. The spike check is judged from its SUMMARY
+# line against the approved Mini bar: pass >= 14/15, and under textbook and natural final
+# punctuation >= 14/15. The other checks are judged by exit code.
 # BENCH_PUNCT_FIX=1 because the app applies its final-punctuation step to this model's replies.
 set -eu
 [ $# -eq 1 ] && [ -d "$1" ] || { echo "usage: cleanup-gate.sh <model folder>" >&2; exit 2; }
@@ -14,7 +15,7 @@ export PATH=/opt/homebrew/opt/rustup/bin:$PATH
 url=http://127.0.0.1:8096
 if curl -fs "$url/health" >/dev/null 2>&1; then echo "GATE FAIL (port 8096 is already in use)"; exit 1; fi
 # Build before the engine starts, so it is not left idle through a compile.
-cargo test --release -p voozi-core --test spike_cases --test punct_bench --no-run || { echo "GATE FAIL (build)"; exit 1; }
+cargo test --release -p voozi-core --test spike_cases --test punct_bench --test instruct_bench --no-run || { echo "GATE FAIL (build)"; exit 1; }
 
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/voozi-gate.XXXXXX")
 pid=
@@ -65,6 +66,8 @@ for profile in textbook natural casual; do
   if [ "$profile" != casual ]; then [ "${punct:-0}" -ge 14 ] || fails="$fails $profile:spike-punct"; fi
   check punct_bench PUNCT
   [ "$rc" -eq 0 ] && [ -n "$line" ] || fails="$fails $profile:punct"
+  check instruct_bench INSTRUCT
+  [ "$rc" -eq 0 ] && [ -n "$line" ] || fails="$fails $profile:instruct"
 done
 
 if [ -n "$fails" ]; then echo "GATE FAIL (${fails# })"; exit 1; fi
