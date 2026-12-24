@@ -245,6 +245,24 @@ pub(crate) fn set_overlay_alpha(w: &tauri::WebviewWindow, alpha: f64) {
     }
 }
 
+/// `focusable: false` only stops the pill taking the keyboard, so without this a click on Swap or
+/// Undo still brings Voozi in front of the app being typed into, and the paste has nowhere to go.
+pub(crate) fn keep_overlay_inactive(w: &tauri::WebviewWindow) {
+    #[cfg(target_os = "macos")]
+    {
+        use objc2::runtime::NSObjectProtocol;
+        let Ok(ptr) = w.ns_window() else { return };
+        // SAFETY: ns_window is this window's live NSWindow, and setup runs on the main thread.
+        let window = unsafe { &*(ptr as *const objc2_app_kit::NSWindow) };
+        // Private, but the only way for a window that was not born a nonactivating NSPanel (tao's is
+        // a plain NSWindow): adding that style mask later never reaches the window server.
+        if window.respondsToSelector(objc2::sel!(_setPreventsActivation:)) {
+            // SAFETY: checked above; it takes one BOOL and returns nothing.
+            let _: () = unsafe { objc2::msg_send![window, _setPreventsActivation: true] };
+        }
+    }
+}
+
 /// Size the overlay window to the pill (logical `width` x `height`), keep it centred on its
 /// anchor, set the window alpha, and re-apply the frosted effect when its corner radius
 /// (height / 2, rounded) changed. Called every frame while the pill springs.

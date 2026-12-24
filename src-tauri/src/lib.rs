@@ -227,6 +227,7 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
 
     if let Some(o) = app.get_webview_window("overlay") {
         let _ = o.set_ignore_cursor_events(true);
+        commands::keep_overlay_inactive(&o);
         place_overlay(app.handle());
         let _ = o.show();
     }

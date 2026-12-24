@@ -23,6 +23,7 @@ listen<Glass>("glass-changed", ({ payload }) => setGlass(payload));
 
 const pill = document.getElementById("pill")!;
 const canvas = document.getElementById("wave") as HTMLCanvasElement;
+const said = document.getElementById("said")!; // what VoiceOver reads out
 const ctx = canvas.getContext("2d")!;
 
 // Pill geometry in CSS px. recW and thinkW are whole-pill widths; the canvas gets the width minus the padding.
@@ -161,6 +162,7 @@ function apply() {
 function settled() {
   if (presence.target !== 0) return;
   pill.hidden = true;
+  said.textContent = ""; // so the same words are announced again next time
   drawing(false);
   invoke("overlay_interactive", { on: false });
 }
@@ -193,6 +195,7 @@ function show(html: string, cls: string, fold?: 0 | 1) {
   canvas.hidden = fold === undefined;
   pill.insertAdjacentHTML("beforeend", html);
   pill.hidden = false;
+  said.textContent = pill.querySelector(".text")?.textContent ?? "";
   drawing(fold !== undefined);
   if (fold !== undefined) drive(morph.to(fold), noop);
   const [w, h] = measure(fold);

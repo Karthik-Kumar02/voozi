@@ -38,6 +38,7 @@
         "decorations": false,
         "alwaysOnTop": true,
         "focusable": false,
+        "acceptFirstMouse": true,
         "skipTaskbar": true,
         "visible": false,
         "resizable": false,
