@@ -10,7 +10,7 @@ use voozi_core::models::ModelSpec;
 use voozi_core::pipeline::{finish_sentence_from, warm_up};
 use voozi_core::prompt::system_prompt;
 use voozi_core::providers::{CleanupProvider, OllamaProvider, OpenAiProvider};
-use voozi_core::settings::{Language, Speed};
+use voozi_core::settings::Language;
 use voozi_core::setup::{OllamaStatus, ollama_status};
 use std::ffi::OsString;
 use std::fs;
@@ -24,7 +24,7 @@ use std::time::{Duration, Instant};
 pub trait Candidate: Send + Sync {
     fn name(&self) -> &'static str;
     async fn start(&self) -> anyhow::Result<Running>;
-    /// E2B drops the final punctuation (spec risk Q1), so its replies go through `finish_sentence_from`.
+    /// Small models can drop the final punctuation, so the bundled model's replies go through `finish_sentence_from`.
     fn punctuate(&self) -> bool {
         false
     }
@@ -45,7 +45,6 @@ pub struct SpawnCandidate {
     pub model_dir: PathBuf,
     /// Holds `engine.pid` and `engine.log` (the helper's stderr).
     pub data_dir: PathBuf,
-    pub punctuate: bool,
 }
 
 /// Paths go in as separate OS-string arguments, so spaces and Hindi characters survive. The token
@@ -101,7 +100,7 @@ impl Candidate for SpawnCandidate {
     }
 
     fn punctuate(&self) -> bool {
-        self.punctuate
+        true
     }
 
     async fn start(&self) -> anyhow::Result<Running> {
@@ -434,7 +433,6 @@ fn spawn_candidate(
     args: &[&str],
     token_env: &'static str,
     app_data: &Path,
-    spec: &ModelSpec,
 ) -> Box<dyn Candidate> {
     Box::new(SpawnCandidate {
         name,
@@ -443,7 +441,6 @@ fn spawn_candidate(
         token_env,
         model_dir,
         data_dir: app_data.to_path_buf(),
-        punctuate: spec.speed == Speed::Fast,
     })
 }
 
@@ -453,7 +450,7 @@ pub fn chain(app_data: &Path, engines_dir: &Path, spec: &ModelSpec) -> Vec<Box<d
     let program = engines_dir.join("mac/voozi-engine");
     let dir = model_dir(&app_data.join("models"), spec);
     vec![
-        spawn_candidate("mlx", program, dir, &["--parent-pid", &pid], "VOOZI_ENGINE_TOKEN", app_data, spec),
+        spawn_candidate("mlx", program, dir, &["--parent-pid", &pid], "VOOZI_ENGINE_TOKEN", app_data),
         Box::new(OllamaCandidate),
     ]
 }
@@ -655,7 +652,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn e2b_replies_get_final_punctuation() {
+    async fn bundled_replies_get_final_punctuation() {
         let starts = Arc::new(AtomicUsize::new(0));
         let a = Box::new(Fake { name: "a", starts, punctuate: true, start: Box::new(|_| running(Reply::Text("kya hua"))) });
         let engine = LocalEngine::new(vec![a]);
@@ -681,7 +678,6 @@ mod tests {
             token_env: "VOOZI_ENGINE_TOKEN",
             model_dir: dir.clone(),
             data_dir: PathBuf::from("/tmp"),
-            punctuate: false,
         };
         let cmd = command_for(&c, 5123, "secret-token");
         let args: Vec<&std::ffi::OsStr> = cmd.get_args().collect();
@@ -694,14 +690,14 @@ mod tests {
     }
 
     /// Live: the real Mac helper starts through `chain` and answers with the fix applied.
-    /// Run: VOOZI_TEST_MLX_MODEL=<E2B model dir> cargo test -p voozi live_mlx -- --ignored
+    /// Run: VOOZI_TEST_MLX_MODEL=<Voozi Mini dir> cargo test -p voozi live_mlx -- --ignored
     #[cfg(target_os = "macos")]
     #[tokio::test]
     #[ignore]
     async fn live_mlx_helper_starts_and_cleans() {
         let model = PathBuf::from(std::env::var("VOOZI_TEST_MLX_MODEL").expect("VOOZI_TEST_MLX_MODEL"));
         let data = tempfile::tempdir().unwrap();
-        let spec = voozi_core::models::pick(Speed::Fast);
+        let spec = voozi_core::models::model();
         std::fs::create_dir_all(data.path().join("models")).unwrap();
         std::os::unix::fs::symlink(&model, model_dir(&data.path().join("models"), spec)).unwrap();
         let engines = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("engines");
@@ -726,7 +722,7 @@ mod tests {
         Command::new("kill").args(["-0", &pid.to_string()]).stderr(Stdio::null()).status().unwrap().success()
     }
 
-    /// A Speed swap drops the old engine: its helper must not outlive it.
+    /// An engine swap drops the old engine: its helper must not outlive it.
     #[cfg(unix)]
     #[tokio::test]
     async fn dropping_the_engine_kills_its_helper() {
@@ -787,7 +783,7 @@ mod tests {
 
     #[test]
     fn chain_is_mlx_then_ollama() {
-        let spec = voozi_core::models::pick(Speed::Fast);
+        let spec = voozi_core::models::model();
         let names: Vec<_> = chain(Path::new("/x"), Path::new("/e"), spec).iter().map(|c| c.name()).collect();
         assert_eq!(names, ["mlx", "ollama"]);
     }

@@ -100,24 +100,17 @@ const ENGINE_LINE: Record<EngineStatus["state"], string> = {
   backup: "Running: backup engine",
   paused: "Cleanup paused, typing raw text",
 };
-let oomOffered = false; // "Switch to Fastest?" shows once per app session.
 
-// Speed switch and status line for the built-in engine. Filled in after the page shows, since
+// Status line for the built-in engine. Filled in after the page shows, since
 // the first models_status may hash the model files for a few seconds.
-async function renderEngine(box: HTMLElement, s: Settings, status: HTMLElement | null, rerender: () => void) {
+async function renderEngine(box: HTMLElement, status: HTMLElement | null, rerender: () => void) {
   const m = await invoke<ModelsStatus>("models_status");
   if (!box.isConnected) return;
-  const best = s.speed === "best" && m.best_offered;
-  box.innerHTML = `
-    <label class="r"><span>Speed${m.best_offered ? "" : "<small>Best quality needs 16 GB of memory or more</small>"}</span>
-      <select id="speed"><option value="best" ${best ? "selected" : ""} ${m.best_offered ? "" : "disabled"}>Best quality</option><option value="fast" ${best ? "" : "selected"}>Fastest</option></select></label>
-    <div class="eline"><p class="status" id="st"></p><p class="status" id="oom" hidden></p></div>`;
-  const sel = box.querySelector<HTMLSelectElement>("#speed")!;
+  box.innerHTML = `<div class="eline"><p class="status" id="st"></p></div>`;
   const line = box.querySelector<HTMLElement>("#st")!;
   const eline = box.querySelector<HTMLElement>(".eline")!;
   // Runs a download with the shared progress bar; the current engine keeps answering meanwhile.
   const download = async (run: () => Promise<unknown>) => {
-    sel.disabled = true;
     eline.querySelectorAll("button").forEach((b) => (b.disabled = true));
     const stop = await progressBar(eline, "all");
     try {
@@ -126,16 +119,12 @@ async function renderEngine(box: HTMLElement, s: Settings, status: HTMLElement |
       rerender();
     } catch (e) {
       flash(status, String(e), true);
-      sel.value = best ? "best" : "fast";
-      sel.disabled = false;
       eline.querySelectorAll("button").forEach((b) => (b.disabled = false));
     } finally {
       stop();
       eline.querySelectorAll(".progress, #pct").forEach((el) => el.remove());
     }
   };
-  const setSpeed = (speed: "best" | "fast") => download(() => invoke("set_speed", { speed }));
-  sel.addEventListener("change", () => setSpeed(sel.value as "best" | "fast"));
   if (!m.engine_ready) {
     line.innerHTML = `Built-in model not downloaded <button>Download (${gb(m.bytes_needed)} GB)</button>`;
     line.querySelector("button")!.addEventListener("click", () => download(() => invoke("download_models")));
@@ -153,19 +142,6 @@ async function renderEngine(box: HTMLElement, s: Settings, status: HTMLElement |
         line.textContent = ENGINE_LINE.starting;
         await invoke("retry_engine");
         tick();
-      });
-    }
-    // Best crashing twice in a minute is most likely memory.
-    if (st.reason === "crashed_twice" && best && !oomOffered) {
-      oomOffered = true;
-      const oom = box.querySelector<HTMLElement>("#oom")!;
-      oom.innerHTML = `Voozi's engine ran out of memory. Switch to Fastest? <button id="sw">Switch</button><button id="no">Not now</button>`;
-      oom.hidden = false;
-      enter(oom, 2);
-      oom.querySelector("#sw")!.addEventListener("click", () => setSpeed("fast"));
-      oom.querySelector("#no")!.addEventListener("click", async () => {
-        await leave(oom);
-        oom.hidden = true;
       });
     }
   };
@@ -293,7 +269,7 @@ async function renderSettings(root: HTMLElement) {
     if (choice(s) === "local") invoke("retry_engine");
   });
   const eng = root.querySelector<HTMLElement>("#eng");
-  if (eng) renderEngine(eng, s, status, () => renderSettings(root));
+  if (eng) renderEngine(eng, status, () => renderSettings(root));
   const globe = async () => {
     const el = root.querySelector<HTMLElement>("#globe")!;
     el.innerHTML = (await invoke<boolean>("globe_key_warning")) ? GLOBE_WARNING : "";

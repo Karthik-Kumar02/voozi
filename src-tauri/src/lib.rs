@@ -126,7 +126,7 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     // A helper left behind by a force-quit goes first; then the fallback chain for this machine.
     local_engine::kill_stale(&data_dir);
     let engines_dir = app.path().resource_dir()?.join("engines");
-    let spec = machine::chosen_spec(&settings.lock().unwrap());
+    let spec = voozi_core::models::model();
     let local = new_engine(&data_dir, &engines_dir, spec);
     let slot = Arc::new(Mutex::new(local.clone()));
     let deps = Arc::new(Deps {
@@ -303,7 +303,6 @@ pub fn run() {
             commands::hotkey_health,
             commands::models_status,
             commands::download_models,
-            commands::set_speed,
             commands::engine_status,
             commands::retry_engine,
             commands::try_builtin_switch,

@@ -1,6 +1,5 @@
 use voozi_core::model_store::{ModelState, locate, sha256_file};
 use voozi_core::models::{EngineKind, ModelFile, ModelSpec};
-use voozi_core::settings::Speed;
 use voozi_core::setup::{OllamaStatus, download_file, download_model, parse_pull_line, parse_tags};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
@@ -142,7 +141,7 @@ async fn download_model_fetches_only_missing_files_then_is_ready() {
         ModelFile { name: "a.bin", size: 5, sha256: Box::leak(sha_of(&a).into_boxed_str()), url: "http://127.0.0.1:9/a.bin" },
         ModelFile { name: "b.bin", size: 100_000, sha256: Box::leak(sha_of(&full).into_boxed_str()), url: Box::leak(url.into_boxed_str()) },
     ]));
-    let spec = ModelSpec { id: "dl-test", engine: EngineKind::Mlx, speed: Speed::Fast, files, ram_gb: 1.0 };
+    let spec = ModelSpec { id: "dl-test", engine: EngineKind::Mlx, files, ram_gb: 1.0 };
     let t = tempfile::tempdir().unwrap();
     std::fs::create_dir_all(t.path().join("dl-test")).unwrap();
     std::fs::write(t.path().join("dl-test/a.bin"), &a).unwrap();

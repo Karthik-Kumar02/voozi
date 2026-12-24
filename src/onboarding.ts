@@ -13,7 +13,6 @@ type Progress = { kind: "all" | "model" | "whisper"; done: number; total: number
 export type ModelsStatus = {
   speech_ready: boolean;
   engine_ready: boolean;
-  best_offered: boolean;
   bytes_needed: number;
   free_bytes: number;
 };

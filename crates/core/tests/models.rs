@@ -1,20 +1,12 @@
 use voozi_core::asr::WHISPER_MODELS;
-use voozi_core::models::{CATALOG, EngineKind, MIRROR_BASE, DEFAULT_SPEED, best_offered, mirror_url, pick};
-use voozi_core::settings::Speed;
+use voozi_core::models::{CATALOG, EngineKind, MIRROR_BASE, mirror_url, model, total_bytes};
 
 #[test]
-fn fast_is_default_and_ram_gates_best() {
-    assert_eq!(DEFAULT_SPEED, Speed::Fast);
-    assert!(!best_offered(8));
-    assert!(!best_offered(15));
-    assert!(best_offered(16));
-}
-
-#[test]
-fn pick_is_mlx_for_each_speed() {
-    assert_eq!(pick(Speed::Fast).id, "mlx-gemma4-e2b");
-    assert_eq!(pick(Speed::Best).id, "mlx-gemma4-e4b-5bit");
-    assert!(CATALOG.iter().all(|s| s.engine == EngineKind::Mlx));
+fn voozi_mini_is_the_only_model() {
+    assert_eq!(model().id, "mlx-voozi-mini-1");
+    assert_eq!(CATALOG.len(), 1);
+    assert_eq!(model().engine, EngineKind::Mlx);
+    assert!(total_bytes(model()) <= 1_300_000_000);
 }
 
 #[test]
@@ -58,18 +50,15 @@ fn catalog_is_well_formed() {
 
 #[test]
 fn mirror_url_format() {
-    let spec = CATALOG
-        .iter()
-        .find(|s| s.id == "mlx-gemma4-e4b-5bit")
-        .unwrap();
+    let spec = model();
     let f = spec
         .files
         .iter()
-        .find(|f| f.name == "model-00001-of-00002.safetensors")
+        .find(|f| f.name == "model.safetensors")
         .unwrap();
     assert_eq!(
         mirror_url(spec, f),
-        format!("{MIRROR_BASE}/mlx-gemma4-e4b-5bit/model-00001-of-00002.safetensors")
+        format!("{MIRROR_BASE}/mlx-voozi-mini-1/model.safetensors")
     );
 }
 

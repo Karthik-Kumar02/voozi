@@ -7,8 +7,8 @@ use crate::machine;
 use serde::Serialize;
 use voozi_core::asr::WHISPER_MODELS;
 use voozi_core::model_store::{self, ModelState};
-use voozi_core::models::{ModelSpec, best_offered, total_bytes};
-use voozi_core::settings::{LocalEngineKind, ProviderKind, Speed};
+use voozi_core::models::{ModelSpec, model, total_bytes};
+use voozi_core::settings::{LocalEngineKind, ProviderKind};
 use std::path::{Path, PathBuf};
 use voozi_core::setup::{self, OllamaStatus};
 use std::sync::mpsc::Sender;
@@ -38,7 +38,7 @@ pub struct AppState {
     pub local: EngineSlot,
     /// Bundled helper executables (`<resources>/engines`).
     pub engines_dir: PathBuf,
-    /// Set while a model download (setup or Speed switch) runs.
+    /// Set while a model download (setup or Settings) runs.
     pub downloading: AtomicBool,
     /// This launch moved the old app's data folder over: greet once and re-ask permissions.
     pub renamed: bool,
@@ -79,7 +79,7 @@ pub fn set_settings(state: State<AppState>, settings: Settings) -> CmdResult<()>
     }
     let (was, now) = (state.deps.settings.lock().unwrap().bundled(), settings.bundled());
     *state.deps.settings.lock().unwrap() = settings;
-    // The built-in helper holds 3 to 4 GB: free it when the user leaves it, start it on return.
+    // The built-in helper holds up to 2 GB: free it when the user leaves it, start it on return.
     let engine = state.local.lock().unwrap().clone();
     if was && !now {
         engine.stop();
@@ -372,7 +372,7 @@ impl Drop for DownloadGuard<'_> {
     }
 }
 
-/// One download at a time: a second Download click or Speed switch is refused, the first goes on.
+/// One download at a time: a second Download click is refused, the first goes on.
 pub fn start_download(flag: &AtomicBool) -> Result<DownloadGuard<'_>, String> {
     use std::sync::atomic::Ordering::SeqCst;
     flag.compare_exchange(false, true, SeqCst, SeqCst)
@@ -465,8 +465,6 @@ fn update_settings(state: &AppState, change: impl FnOnce(&mut Settings)) -> CmdR
 pub struct ModelsStatus {
     pub speech_ready: bool,
     pub engine_ready: bool,
-    /// Settings shows Best quality only when true (16 GB of RAM or more).
-    pub best_offered: bool,
     /// Bytes still to download for both.
     pub bytes_needed: u64,
     pub free_bytes: u64,
@@ -477,11 +475,10 @@ pub async fn models_status(state: State<'_, AppState>) -> CmdResult<ModelsStatus
     let s = state.deps.settings.lock().unwrap().clone();
     let models = models_dir(&state)?;
     let speech = speech_needs(&models, &s.whisper_model);
-    let engine = engine_needs(models.clone(), machine::chosen_spec(&s)).await?;
+    let engine = engine_needs(models.clone(), model()).await?;
     Ok(ModelsStatus {
         speech_ready: models.join(&s.whisper_model).exists(),
         engine_ready: engine == 0,
-        best_offered: best_offered(machine::ram_gb()),
         bytes_needed: speech + engine,
         free_bytes: machine::free_bytes(&models),
     })
@@ -492,31 +489,13 @@ pub async fn models_status(state: State<'_, AppState>) -> CmdResult<ModelsStatus
 pub async fn download_models(app: AppHandle, state: State<'_, AppState>) -> CmdResult<()> {
     let _guard = start_download(&state.downloading)?;
     let s = state.deps.settings.lock().unwrap().clone();
-    let spec = machine::chosen_spec(&s);
+    let spec = model();
     let fetched = download_missing(&app, &models_dir(&state)?, Some(&s.whisper_model), spec).await?;
     if fetched && s.bundled() {
         let local = state.local.lock().unwrap().clone();
         local.retry().await;
     }
     Ok(())
-}
-
-/// The Best quality / Fastest switch: downloads the other model if missing, then swaps engines.
-/// Settings change only when everything worked.
-#[tauri::command]
-pub async fn set_speed(app: AppHandle, state: State<'_, AppState>, speed: Speed) -> CmdResult<()> {
-    let _guard = start_download(&state.downloading)?;
-    if speed == Speed::Best && !best_offered(machine::ram_gb()) {
-        return Err("Best quality needs 16 GB of memory or more".into());
-    }
-    let mut s = state.deps.settings.lock().unwrap().clone();
-    s.speed = Some(speed);
-    let spec = machine::chosen_spec(&s);
-    download_missing(&app, &models_dir(&state)?, None, spec).await?;
-    if s.bundled() {
-        swap_engine(&state, spec).await?;
-    }
-    update_settings(&state, |s| s.speed = Some(speed))
 }
 
 #[tauri::command]
@@ -540,7 +519,7 @@ pub async fn try_builtin_switch(state: State<'_, AppState>) -> CmdResult<bool> {
     if s.builtin_offer_done || s.provider != ProviderKind::Local {
         return Ok(false);
     }
-    let spec = machine::chosen_spec(&s);
+    let spec = model();
     if engine_needs(models_dir(&state)?, spec).await? > 0 || swap_engine(&state, spec).await.is_err() {
         return Ok(false);
     }
