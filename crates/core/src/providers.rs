@@ -23,6 +23,8 @@ pub enum Skip {
     OllamaDown,
     TooSlow,
     EngineError,
+    /// The model answered the dictation instead of cleaning it (`pipeline::looks_like_reply`).
+    Replied,
 }
 
 impl Skip {
@@ -33,6 +35,7 @@ impl Skip {
             Skip::OllamaDown => "Cleanup skipped: Ollama not running",
             Skip::TooSlow => "Cleanup skipped: took too long",
             Skip::EngineError => "Cleanup skipped: engine error",
+            Skip::Replied => "Cleanup skipped: model replied",
         }
     }
 }

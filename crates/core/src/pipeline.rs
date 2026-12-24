@@ -5,6 +5,7 @@ use crate::prompt::system_prompt;
 use crate::providers::{CleanupProvider, OllamaProvider, Skip};
 use crate::settings::{Language, Punctuation};
 use crate::swaps::{apply_heard_swaps, apply_swaps};
+use std::collections::HashSet;
 use std::time::Duration;
 
 const WORDS_PER_STEP: usize = 150;
@@ -43,6 +44,86 @@ pub async fn clean(raw: &str, dict: &Dictionary, lang: Language, provider: &dyn 
         }
     }
     Cleaned { text: text.trim().to_string(), skipped, used_words }
+}
+
+/// Reply guard knobs: overlap is judged only from this many Latin words, at this share of the
+/// raw transcript, and a reply keeps less than or adds more than these shares.
+const REPLY_MIN_WORDS: usize = 4;
+const REPLY_MIN_LATIN: f32 = 0.6;
+const REPLY_MIN_KEPT: f32 = 0.5;
+const REPLY_MAX_NEW: f32 = 0.5;
+/// Words cleanup may rightly remove, self-corrections included.
+const FILLERS: &[&str] =
+    &["um", "umm", "uh", "uhh", "hmm", "er", "erm", "ah", "like", "basically", "actually", "so", "no", "wait", "sorry", "mean"];
+/// Assistant openers, each with the word that shows the speaker really said it.
+const OPENERS: &[(&str, &str)] = &[
+    ("please provide", "provide"),
+    ("please share", "share"),
+    ("please paste", "paste"),
+    ("could you provide", "provide"),
+    ("could you share", "share"),
+    ("can you provide", "provide"),
+    ("can you share", "share"),
+    ("sure", "sure"),
+    ("certainly", "certainly"),
+    ("of course", "course"),
+    ("absolutely", "absolutely"),
+    ("here is", "here"),
+    ("here's", "here's"),
+    ("here are", "here"),
+    ("i'm sorry", "sorry"),
+    ("i am sorry", "sorry"),
+    ("i'd be happy", "happy"),
+    ("i would be happy", "happy"),
+    ("happy to help", "happy"),
+    ("as an ai", "ai"),
+    ("great question", "question"),
+    ("i think", "think"),
+    ("in my opinion", "opinion"),
+    ("thanks for sharing", "sharing"),
+    ("thank you for sharing", "sharing"),
+    ("got it", "got"),
+];
+
+/// The lowercased words written in Latin script, and how many words there are in any script.
+fn latin_words(s: &str) -> (Vec<String>, usize) {
+    let s = s.replace('\u{2019}', "'");
+    let words: Vec<&str> = s
+        .split_whitespace()
+        .map(|w| w.trim_matches(|c: char| !c.is_alphanumeric() && c != '\''))
+        .filter(|w| !w.is_empty())
+        .collect();
+    let latin = words.iter().filter(|w| w.chars().all(|c| c.is_ascii_alphanumeric() || c == '\'')).map(|w| w.to_lowercase());
+    (latin.collect(), words.len())
+}
+
+/// True when `out` reads as an answer to `raw` rather than a cleanup of it, so it is never pasted
+/// (a small model once answered "just use it" with "Please provide the text").
+// ponytail: word lists and overlap, not a classifier. Roman Hinglish that cleanup respells and
+// Devanagari-heavy raws are the ceiling: only the opener and length rules work there. Upgrade path:
+// transliterate per script before comparing.
+pub fn looks_like_reply(raw: &str, out: &str) -> bool {
+    let (said, total) = latin_words(raw);
+    let (got, _) = latin_words(out);
+    let joined = got.join(" ");
+    let opens = |o: &str| joined.strip_prefix(o).is_some_and(|rest| rest.is_empty() || rest.starts_with(' '));
+    if OPENERS.iter().any(|(opener, key)| opens(opener) && !said.iter().any(|w| w == key)) {
+        return true;
+    }
+    if said.len() >= REPLY_MIN_WORDS && said.len() as f32 >= REPLY_MIN_LATIN * total as f32 {
+        let said_set: HashSet<&str> = said.iter().map(String::as_str).collect();
+        let got_set: HashSet<&str> = got.iter().map(String::as_str).collect();
+        let meant: Vec<&str> = said_set.iter().copied().filter(|w| !FILLERS.contains(w)).collect();
+        let kept = meant.iter().filter(|w| got_set.contains(**w)).count();
+        if !meant.is_empty() && (kept as f32) < REPLY_MIN_KEPT * meant.len() as f32 {
+            return true;
+        }
+        let new = got.iter().filter(|w| !said_set.contains(w.as_str())).count();
+        if got.len() >= REPLY_MIN_WORDS && new as f32 > REPLY_MAX_NEW * got.len() as f32 {
+            return true;
+        }
+    }
+    out.split_whitespace().count() > 2 * raw.split_whitespace().count() + 8
 }
 
 /// Load the local model so the first dictation is fast.

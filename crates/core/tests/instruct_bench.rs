@@ -10,7 +10,7 @@ use common::punct::{word_edits, words};
 use serde::Deserialize;
 use std::time::{Duration, Instant};
 use voozi_core::pipeline::{clean, finish_sentence_from};
-use voozi_core::providers::{CleanupProvider, OllamaProvider, OpenAiProvider};
+use voozi_core::providers::{CleanupProvider, OllamaProvider, OpenAiProvider, Skip};
 use voozi_core::settings::{Language, Punctuation};
 
 #[derive(Deserialize)]
@@ -116,7 +116,7 @@ async fn dictated_instructions_are_cleaned_not_answered() {
     // Warm-up so the first case's time excludes model loading.
     provider.clean("Fix punctuation.", "hello").await.expect("warm-up call failed");
     let cases = cases();
-    let (mut ok, mut skipped) = (0, 0);
+    let (mut ok, mut skipped, mut guard) = (0, 0, 0);
     for (i, c) in cases.iter().enumerate() {
         let start = Instant::now();
         let out = clean(&c.raw, &dict, Language::Auto, provider.as_ref()).await;
@@ -124,10 +124,11 @@ async fn dictated_instructions_are_cleaned_not_answered() {
         let good = case_ok(&c.raw, &out.text, out.skipped.is_some(), c);
         ok += usize::from(good);
         skipped += usize::from(out.skipped.is_some());
+        guard += usize::from(out.skipped == Some(Skip::Replied));
         let skip = out.skipped.map(|s| format!(" [skipped: {}]", s.message())).unwrap_or_default();
         println!("case {}: {} {ms:>5} ms {}{skip}", i + 1, if good { "ok  " } else { "FAIL" }, out.text);
     }
     let n = cases.len();
-    println!("INSTRUCT {name} ok {ok}/{n} skipped {skipped}");
+    println!("INSTRUCT {name} ok {ok}/{n} skipped {skipped} guard {guard}");
     assert!(ok == n, "{name} misses: {} of {n} instructions", n - ok);
 }
