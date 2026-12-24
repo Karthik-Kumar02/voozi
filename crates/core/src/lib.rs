@@ -4,6 +4,7 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 pub mod asr;
 pub mod audio;
 pub mod dictionary;
+pub mod flips;
 pub mod history;
 pub mod learning;
 pub mod model_store;
