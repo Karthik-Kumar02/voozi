@@ -1,7 +1,8 @@
 //! Cleanup model catalog (spec section 2): every file pinned to a Hugging Face commit with
 //! its size and sha256.
 
-/// Voozi's own copies of every catalog file, used when the primary URL fails.
+/// Tried when a catalog file's primary URL fails. Voozi Mini's primary URLs are in this same repo,
+/// so for it this is only a second try, not a second host.
 pub const MIRROR_BASE: &str = "https://huggingface.co/Karthik-Kumar02/voozi-models/resolve/main";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -82,7 +82,7 @@ Voozi walks you through setup in a few minutes:
 1. **Welcome.** What Voozi does, and that it stays on your computer.
 2. **Microphone.** Allow access. Voozi listens only while you hold your key.
 3. **Typing into other apps.** Turn Voozi on under **Accessibility** (so it can type) and **Input Monitoring** (so it can see your key).
-4. **Download.** One click downloads the speech model and the built-in cleanup model (about 1.9 GB, one time). The download resumes if your connection drops. Models you already have in your Hugging Face cache are reused. Prefer Ollama, Gemini, or Claude Haiku? Choose **Advanced**.
+4. **Download.** One click downloads the speech model and the built-in cleanup model (about 1.9 GB, one time). The download resumes if your connection drops. Prefer Ollama, Gemini, or Claude Haiku? Choose **Advanced**.
 5. **Try it.** Pick your key and language, then hold the key and say hello.
 
 ## Using Voozi
