@@ -154,6 +154,13 @@ pub fn fix_word_cmd(state: State<AppState>, at_ms: i64, wrong: String, right: St
     fix_word(&state.deps, at_ms, &wrong, &right).map_err(msg)
 }
 
+/// The pill's Swap button. Off the UI thread: the app being typed into may be slow.
+#[tauri::command]
+pub async fn swap_fix(state: State<'_, AppState>, id: i64) -> CmdResult<&'static str> {
+    let deps = state.deps.clone();
+    tauri::async_runtime::spawn_blocking(move || deps.swap(id)).await.map_err(msg)
+}
+
 #[tauri::command]
 pub fn undo_learn(state: State<AppState>, event: LearnEvent) {
     state.deps.undo_learned(&event);
