@@ -1,4 +1,5 @@
 #![allow(dead_code)]
+pub mod cer;
 pub mod punct;
 use voozi_core::dictionary::Dictionary;
 use voozi_core::settings::Punctuation;
