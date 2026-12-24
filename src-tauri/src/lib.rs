@@ -14,7 +14,8 @@ pub mod platform;
 use commands::AppState;
 use dictation::{Controller, Deps, Emit};
 use engine::{LazyAsr, SwitchProvider};
-use local_engine::LocalEngine;
+use local_engine::{EngineStatus, LocalEngine};
+use voozi_core::model_store::remove_old_models;
 use voozi_core::models::ModelSpec;
 use voozi_core::pipeline::{unload, warm_up};
 use voozi_core::providers::OllamaProvider;
@@ -166,6 +167,7 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         .ok();
 
     let warm = Arc::new(AtomicBool::new(false));
+    let notify = emit.clone();
     Controller::spawn(deps.clone(), ctl_rx, emit, warm.clone(), tauri::async_runtime::handle().inner().clone());
 
     // Start the local engine (or load Ollama's model) so dictations are fast; `warm` once settled.
@@ -173,10 +175,22 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         let s = settings.lock().unwrap();
         (s.provider, s.local_engine)
     };
-    let (w, l) = (warm.clone(), local.clone());
+    let (w, l, models) = (warm.clone(), local.clone(), data_dir.join("models"));
     tauri::async_runtime::spawn(async move {
         match (provider, engine) {
-            (ProviderKind::Local, LocalEngineKind::Bundled) => l.ensure().await,
+            (ProviderKind::Local, LocalEngineKind::Bundled) => {
+                l.ensure().await;
+                // Only once Voozi Mini itself has answered: until then the old models stay on disk.
+                if l.status() == EngineStatus::Builtin {
+                    tauri::async_runtime::spawn_blocking(move || {
+                        let freed = remove_old_models(&models);
+                        if freed > 0 {
+                            let message = format!("Freed {:.1} GB of old models", freed as f64 / 1e9);
+                            notify("overlay-state", serde_json::json!({ "state": "notice", "message": message }));
+                        }
+                    });
+                }
+            }
             (ProviderKind::Local, LocalEngineKind::Ollama) => {
                 let _ = warm_up(&OllamaProvider::default()).await;
             }

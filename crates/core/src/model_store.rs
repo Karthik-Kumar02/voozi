@@ -159,3 +159,34 @@ pub fn locate(
         .sum();
     Ok(ModelState::Missing { bytes_needed })
 }
+
+/// Total size of the regular files under `dir`; links are not followed.
+fn dir_bytes(dir: &Path) -> u64 {
+    fs::read_dir(dir).into_iter().flatten().flatten().fold(0, |sum, e| {
+        sum + match e.metadata() {
+            Ok(m) if m.is_dir() => dir_bytes(&e.path()),
+            Ok(m) if m.is_file() => m.len(),
+            _ => 0,
+        }
+    })
+}
+
+/// Deletes the Gemma model folders Voozi used before Voozi Mini and returns the bytes freed.
+/// Only real folders directly in `models_dir` with those names go: `file_type` does not follow
+/// links, and `remove_dir_all` removes a link inside a folder, never its target.
+pub fn remove_old_models(models_dir: &Path) -> u64 {
+    let mut freed = 0;
+    for e in fs::read_dir(models_dir).into_iter().flatten().flatten() {
+        let name = e.file_name();
+        let old = name.to_str().is_some_and(|n| n.starts_with("mlx-gemma4-") || n.starts_with("gguf-gemma4-"));
+        if !old || !e.file_type().is_ok_and(|t| t.is_dir()) {
+            continue;
+        }
+        let bytes = dir_bytes(&e.path());
+        match fs::remove_dir_all(e.path()) {
+            Ok(()) => freed += bytes,
+            Err(err) => eprintln!("old model {} not removed: {err}", e.path().display()),
+        }
+    }
+    freed
+}

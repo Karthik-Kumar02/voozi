@@ -7,7 +7,7 @@ import { drive, enter, onFrame, reduceMotion } from "./motion";
 import { AutoGain, LevelTape, smooth } from "./level";
 import { Spring, presenceStyle } from "./spring";
 
-type OverlayState = { state: "recording" | "processing" | "warming" | "error" | "hidden"; level?: number; message?: string | null };
+type OverlayState = { state: "recording" | "processing" | "warming" | "error" | "notice" | "hidden"; level?: number; message?: string | null };
 type LearnEvent = { kind: "added" | "heard_added" | "hint_only" | "promoted"; word: string; heard: string };
 
 // glass-pill on <html> means the pill sits on native glass; without it the pill is solid.
@@ -257,6 +257,10 @@ function onState(payload: OverlayState) {
     case "error":
       show(`<span class="text">${escapeHtml(payload.message ?? "Something went wrong")}</span>`, "notice");
       hideSoon(2500);
+      break;
+    case "notice":
+      show(`<span class="text">${escapeHtml(payload.message ?? "")}</span>`, "notice");
+      hideSoon(3500);
       break;
     case "hidden":
       hideSoon(150);
