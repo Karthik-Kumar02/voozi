@@ -8,7 +8,7 @@ use serde::Serialize;
 use voozi_core::model_store::model_dir;
 use voozi_core::models::ModelSpec;
 use voozi_core::pipeline::warm_up;
-use voozi_core::prompt::system_prompt;
+use voozi_core::prompt::{system_prompt, user_message};
 use voozi_core::providers::{CleanupProvider, OllamaProvider, OpenAiProvider};
 use voozi_core::settings::{Language, Punctuation};
 use voozi_core::setup::{OllamaStatus, ollama_status};
@@ -132,16 +132,21 @@ impl Candidate for SpawnCandidate {
             }
 
             let provider = OpenAiProvider { base_url: format!("http://127.0.0.1:{port}"), token: token.clone(), model: self.name.into() };
-            let system = system_prompt(Language::Auto, &[], Punctuation::Natural);
-            let test = provider.clean(&system, "um hello there");
-            match tokio::time::timeout(Duration::from_secs(30), test).await {
-                Ok(Ok(s)) if !s.is_empty() => {}
-                Ok(Err(e)) => bail!("{} test cleanup failed: {e:#}", self.name),
-                _ => bail!("{} test cleanup gave no text", self.name),
-            }
+            self_test(self.name, &provider).await?;
             return Ok(Running { provider: Arc::new(provider), child: guard.0.take() });
         }
         bail!("{} could not bind a port", self.name)
+    }
+}
+
+/// One real cleanup before the helper is trusted, sent the way dictation sends it.
+async fn self_test(name: &str, provider: &dyn CleanupProvider) -> anyhow::Result<()> {
+    let system = system_prompt(Language::Auto, &[], Punctuation::Natural);
+    let message = user_message("um hello there");
+    match tokio::time::timeout(Duration::from_secs(30), provider.clean(&system, &message)).await {
+        Ok(Ok(s)) if !s.is_empty() => Ok(()),
+        Ok(Err(e)) => bail!("{name} test cleanup failed: {e:#}"),
+        _ => bail!("{name} test cleanup gave no text"),
     }
 }
 
@@ -534,6 +539,24 @@ mod tests {
             }
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
+    }
+
+    #[tokio::test]
+    async fn self_test_speaks_the_trained_message_shape() {
+        struct Seen(Mutex<String>);
+        #[async_trait]
+        impl CleanupProvider for Seen {
+            fn base_timeout(&self) -> Duration {
+                Duration::from_secs(1)
+            }
+            async fn clean(&self, _system: &str, text: &str) -> anyhow::Result<String> {
+                *self.0.lock().unwrap() = text.to_string();
+                Ok("Hello there.".into())
+            }
+        }
+        let p = Seen(Default::default());
+        self_test("test", &p).await.unwrap();
+        assert_eq!(*p.0.lock().unwrap(), "<transcript>um hello there</transcript>");
     }
 
     #[tokio::test]

@@ -1,7 +1,7 @@
 //! Cleanup pipeline: layer 1 hints to the model, then layer 2 exact swaps.
 //! Any provider failure falls back to the raw transcript (spec s6).
 use crate::dictionary::Dictionary;
-use crate::prompt::{strip_transcript_tags, system_prompt, user_message};
+use crate::prompt::{strip_transcript_tags, system_prompt, user_message, without_transcript_tags};
 use crate::providers::{CleanupProvider, OllamaProvider, Skip};
 use crate::settings::{Language, Punctuation};
 use crate::swaps::{apply_heard_swaps, apply_swaps};
@@ -40,7 +40,7 @@ pub async fn clean(
     let (model, skipped) = match tokio::time::timeout(limit, provider.clean(&system, &user_message(&pre))).await {
         Ok(Ok(s)) => match strip_transcript_tags(&s) {
             "" => (None, Some(Skip::EngineError)),
-            t if looks_like_reply(&pre, t) => (None, Some(Skip::Replied)),
+            t if looks_like_reply(&without_transcript_tags(&pre), t) => (None, Some(Skip::Replied)),
             t => (Some(finish_punctuation(t, &pre, profile)), None),
         },
         Ok(Err(e)) => (None, Some(e.downcast_ref::<Skip>().copied().unwrap_or(Skip::EngineError))),
@@ -61,6 +61,17 @@ const REPLY_MIN_WORDS: usize = 4;
 const REPLY_MIN_LATIN: f32 = 0.6;
 const REPLY_MIN_KEPT: f32 = 0.5;
 const REPLY_MAX_NEW: f32 = 0.5;
+/// A speaker who threw words away keeps few of them, but the cleanup still brings at most this share of its own.
+const CORRECTED_MAX_NEW: f32 = 0.2;
+const CORRECTION_CUES: &[&str] =
+    &["scrap that", "scratch that", "forget that", "never mind", "no wait", "wait no", "no actually", "actually no", "i meant"];
+/// Words cleanup may rightly write as numerals.
+const NUMBER_WORDS: &[&str] = &[
+    "zero", "oh", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve",
+    "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen", "twenty", "thirty", "forty",
+    "fifty", "sixty", "seventy", "eighty", "ninety", "hundred", "thousand", "lakh", "crore", "million", "billion",
+    "double", "triple", "point",
+];
 /// Words cleanup may rightly remove, self-corrections included.
 const FILLERS: &[&str] =
     &["um", "umm", "uh", "uhh", "hmm", "er", "erm", "ah", "like", "basically", "actually", "so", "no", "wait", "sorry", "mean"];
@@ -78,7 +89,6 @@ const OPENERS: &[(&str, &str)] = &[
     ("of course", "course"),
     ("absolutely", "absolutely"),
     ("here is", "here"),
-    ("here's", "here's"),
     ("here are", "here"),
     ("i'm sorry", "sorry"),
     ("i am sorry", "sorry"),
@@ -95,14 +105,20 @@ const OPENERS: &[(&str, &str)] = &[
 ];
 
 /// The lowercased words written in Latin script, and how many words there are in any script.
+/// Anything but a letter, digit or apostrophe ends a word ("ravi@example.com" is three), and
+/// "here's" counts as "here is".
 fn latin_words(s: &str) -> (Vec<String>, usize) {
-    let s = s.replace('\u{2019}', "'");
+    let s = s.replace('\u{2019}', "'").to_lowercase();
+    // Devanagari signs such as the virama are not alphanumeric: the block stays whole, dandas aside.
+    let breaks = |c: char| {
+        !(c.is_alphanumeric() || c == '\'' || matches!(c, '\u{0900}'..='\u{0963}' | '\u{0966}'..='\u{097F}' | '\u{200C}' | '\u{200D}'))
+    };
     let words: Vec<&str> = s
-        .split_whitespace()
-        .map(|w| w.trim_matches(|c: char| !c.is_alphanumeric() && c != '\''))
+        .split(breaks)
         .filter(|w| !w.is_empty())
+        .flat_map(|w| if w == "here's" { vec!["here", "is"] } else { vec![w] })
         .collect();
-    let latin = words.iter().filter(|w| w.chars().all(|c| c.is_ascii_alphanumeric() || c == '\'')).map(|w| w.to_lowercase());
+    let latin = words.iter().filter(|w| w.chars().all(|c| c.is_ascii_alphanumeric() || c == '\'')).map(|w| w.to_string());
     (latin.collect(), words.len())
 }
 
@@ -114,21 +130,34 @@ fn latin_words(s: &str) -> (Vec<String>, usize) {
 pub fn looks_like_reply(raw: &str, out: &str) -> bool {
     let (said, total) = latin_words(raw);
     let (got, _) = latin_words(out);
+    // Devanagari-heavy speech comes back respelled, so its words say nothing about the output's.
+    let latin = said.len() as f32 >= REPLY_MIN_LATIN * total as f32;
     let joined = got.join(" ");
     let opens = |o: &str| joined.strip_prefix(o).is_some_and(|rest| rest.is_empty() || rest.starts_with(' '));
-    if OPENERS.iter().any(|(opener, key)| opens(opener) && !said.iter().any(|w| w == key)) {
+    if latin && OPENERS.iter().any(|(opener, key)| opens(opener) && !said.iter().any(|w| w == key)) {
         return true;
     }
-    if said.len() >= REPLY_MIN_WORDS && said.len() as f32 >= REPLY_MIN_LATIN * total as f32 {
+    if latin && said.len() >= REPLY_MIN_WORDS {
         let said_set: HashSet<&str> = said.iter().map(String::as_str).collect();
         let got_set: HashSet<&str> = got.iter().map(String::as_str).collect();
-        let meant: Vec<&str> = said_set.iter().copied().filter(|w| !FILLERS.contains(w)).collect();
+        // Numbers said in words come back as numerals: neither spelling counts against the other.
+        let numeral = |w: &str| w.chars().any(|c| c.is_ascii_digit());
+        let spoke_numbers = said.iter().any(|w| NUMBER_WORDS.contains(&w.as_str()));
+        let wrote_numbers = got.iter().any(|w| numeral(w));
+        let new = got.iter().filter(|w| !said_set.contains(w.as_str()) && !(spoke_numbers && numeral(w))).count() as f32;
+        let meant: Vec<&str> = said_set
+            .iter()
+            .copied()
+            .filter(|w| !FILLERS.contains(w) && !(wrote_numbers && NUMBER_WORDS.contains(w)))
+            .collect();
         let kept = meant.iter().filter(|w| got_set.contains(**w)).count();
-        if !meant.is_empty() && (kept as f32) < REPLY_MIN_KEPT * meant.len() as f32 {
+        let spoken = format!(" {} ", said.join(" "));
+        let corrected = new <= CORRECTED_MAX_NEW * got.len() as f32
+            && CORRECTION_CUES.iter().any(|cue| spoken.contains(&format!(" {cue} ")));
+        if !corrected && !meant.is_empty() && (kept as f32) < REPLY_MIN_KEPT * meant.len() as f32 {
             return true;
         }
-        let new = got.iter().filter(|w| !said_set.contains(w.as_str())).count();
-        if got.len() >= REPLY_MIN_WORDS && new as f32 > REPLY_MAX_NEW * got.len() as f32 {
+        if got.len() >= REPLY_MIN_WORDS && new > REPLY_MAX_NEW * got.len() as f32 {
             return true;
         }
     }
@@ -218,23 +247,57 @@ pub fn finish_sentence_from(text: &str, raw: &str) -> String {
     }
 }
 
-/// Em and en dashes out: a hyphen between digits, nothing at either end of the text, a space
-/// after another mark, else a comma.
+/// A spaced dash that joins a range. An em dash between bare numbers is a break in the sentence
+/// ("I have 3, 2 are broken"), so only a unit before it makes that one a range.
+fn joins_range(before: &str, dash: char, after: &str) -> bool {
+    let numeric = |w: &str| w.chars().any(|c| c.is_ascii_digit());
+    let mut left = before.rsplit('\n').next().unwrap_or_default().split_whitespace().rev();
+    let last = left.next().unwrap_or_default().to_lowercase();
+    let next = after.split('\n').next().unwrap_or_default().split_whitespace().next().unwrap_or_default();
+    let clock = matches!(last.as_str(), "am" | "pm" | "a.m." | "p.m.") && left.next().is_some_and(numeric);
+    let unit = clock
+        || numeric(&last) && (last.contains(['%', '$', '\u{20ac}', '\u{a3}', '\u{20b9}']) || last.ends_with("am") || last.ends_with("pm"));
+    numeric(next) && (unit || dash == '\u{2013}' && numeric(&last))
+}
+
+/// Em and en dashes out: a hyphen for a range or a minus, a dash bullet stays one, and elsewhere
+/// nothing at either end of a line, a space after another mark, else a comma.
 fn drop_dashes(text: &str) -> String {
-    let mut parts = text.split(['\u{2014}', '\u{2013}']);
-    let mut out = parts.next().unwrap_or_default().to_string();
-    for part in parts {
-        out.truncate(out.trim_end().len());
-        let right = part.trim_start();
-        match (out.chars().last(), right.chars().next()) {
-            (Some(a), Some(b)) if a.is_ascii_digit() && b.is_ascii_digit() => out.push('-'),
-            (None, _) | (_, None) => {}
-            (Some(',' | ';' | ':' | '.' | '!' | '?'), _) => out.push(' '),
-            _ => out.push_str(", "),
+    const BLANK: [char; 2] = [' ', '\t'];
+    let list = text.trim().contains('\n');
+    let mut out = String::new();
+    let mut rest = text;
+    while let Some(i) = rest.find(['\u{2014}', '\u{2013}']) {
+        out.push_str(&rest[..i]);
+        let mut chars = rest[i..].chars();
+        let dash = chars.next().unwrap_or_default();
+        let after = chars.as_str();
+        rest = after.trim_start_matches(BLANK);
+        let left = out.trim_end_matches(BLANK);
+        let (spaced_before, spaced_after) = (left.len() < out.len(), rest.len() < after.len());
+        let (a, b) = (left.chars().next_back(), rest.chars().next());
+        let digit = |c: Option<char>| c.is_some_and(|c| c.is_ascii_digit());
+        let line_start = left.is_empty() || left.ends_with('\n');
+        if !spaced_before && !spaced_after && (digit(a) || digit(b)) {
+            out.push('-');
+        } else if joins_range(left, dash, rest) {
+            out.truncate(left.len());
+            out.push('-');
+        } else if digit(b) && !spaced_after && (spaced_before || line_start) {
+            // A minus sign keeps the space before it.
+            out.push('-');
+        } else {
+            out.truncate(left.len());
+            let line_end = rest.is_empty() || rest.starts_with(['\r', '\n']);
+            match a {
+                _ if line_end => {}
+                _ if line_start => out.push_str(if list { "- " } else { "" }),
+                Some(',' | ';' | ':' | '.' | '!' | '?') => out.push(' '),
+                _ => out.push_str(", "),
+            }
         }
-        out.push_str(right);
     }
-    out
+    out + rest
 }
 
 /// The shared safety step on a model reply: no dashes, an end mark, a capital first letter and,

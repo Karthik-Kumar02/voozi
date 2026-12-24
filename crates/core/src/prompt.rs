@@ -35,10 +35,22 @@ fn punctuation_rules(profile: Punctuation) -> &'static str {
     }
 }
 
+/// Speech without any tag text, which would close or open the block early.
+pub fn without_transcript_tags(speech: &str) -> String {
+    let mut s = speech.to_string();
+    // Look again after each cut: the pieces around one can join into another.
+    while let Some((i, len)) =
+        ["<transcript>", "</transcript>"].iter().find_map(|t| s.to_ascii_lowercase().find(t).map(|i| (i, t.len())))
+    {
+        s.replace_range(i..i + len, "");
+    }
+    s
+}
+
 /// The one shape of the user message, for every engine: tags mark the transcript as dictation,
 /// never a message to the model.
 pub fn user_message(transcript: &str) -> String {
-    format!("<transcript>{transcript}</transcript>")
+    format!("<transcript>{}</transcript>", without_transcript_tags(transcript))
 }
 
 /// A reply without the tags a model may echo back.
