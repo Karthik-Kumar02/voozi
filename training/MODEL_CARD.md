@@ -47,3 +47,19 @@ All models ran through Voozi's own MLX engine. The hard and blind sets are synth
 - Made for Voozi's cleanup prompt. It is not a chat model.
 - English, Hindi and Hinglish only. Devanagari output is its weakest area.
 - It can drop or change a word. Check important text before sending it.
+
+## Published files
+
+`Karthik-Kumar02/voozi-models`, folder `mlx-voozi-mini-1/`, commit `f12d0babe31a43e6b92b8dac0e0650c00a93155c`.
+
+| File | Bytes | sha256 |
+| --- | --- | --- |
+| LICENSE | 11343 | `832dd9e00a68dd83b3c3fb9f5588dad7dcf337a0db50f7d9483f310cd292e92e` |
+| README.md | 2210 | `0fc655118537c5c4f27aec91c71d4fe5e26c0ed4f53869f6a782d3c64cb4dc74` |
+| chat_template.jinja | 4168 | `a55ee1b1660128b7098723e0abcd92caa0788061051c62d51cbe87d9cf1974d8` |
+| config.json | 1021 | `60eef70aeb7fa7d1f9a6d45069cc7ff0f5a11139155a96aaf9d3991c5d24e58a` |
+| generation_config.json | 239 | `2325da0f15bb848e018c5ae071b7943332e9f871d6b60e2ed22ca97d4cb993d2` |
+| model.safetensors | 968080400 | `b574b9d3238c42b23310ddc77186add29de493bdc1189c7884fe294a708065c8` |
+| model.safetensors.index.json | 49771 | `b2e5b0437ba3dd97c262018713af2fea5c010a8a95d6e24ee6dd045f4cac8ce0` |
+| tokenizer.json | 11422650 | `be75606093db2094d7cd20f3c2f385c212750648bd6ea4fb2bf507a6a4c55506` |
+| tokenizer_config.json | 728 | `5aa5069e1b0c0d623ce38e0df387e506b843e5c4d612a36d2e79e46a400e6450` |
