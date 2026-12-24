@@ -1,16 +1,19 @@
 //! macOS adapter: Accessibility for the focused field, Carbon for secure input,
 //! arboard for the clipboard, enigo for Cmd+V.
-use super::{ClipboardSnapshot, FieldText, PasteOutcome, Platform};
+use super::{Caret, ClipboardSnapshot, FieldText, PasteOutcome, Platform, units_before};
 use accessibility_sys::{
     AXError, AXIsProcessTrustedWithOptions, AXUIElementCopyAttributeValue, AXUIElementCreateApplication,
     AXUIElementCreateSystemWide, AXUIElementRef, AXUIElementSetAttributeValue, AXUIElementSetMessagingTimeout,
     kAXErrorAPIDisabled, kAXErrorNoValue, kAXErrorSuccess, kAXFocusedUIElementAttribute, kAXRoleAttribute,
     kAXSecureTextFieldSubrole, kAXSubroleAttribute, kAXTrustedCheckOptionPrompt, kAXValueAttribute,
+    AXUIElementIsAttributeSettable, AXValueCreate, AXValueGetType, AXValueGetTypeID, AXValueGetValue, AXValueRef,
+    kAXSelectedTextAttribute, kAXSelectedTextRangeAttribute, kAXValueTypeCFRange,
 };
 use std::collections::HashSet;
+use std::ffi::c_void;
 use std::sync::Mutex;
 use voozi_core::settings::plain_app_name;
-use core_foundation::base::{CFHash, CFType, CFTypeRef, TCFType};
+use core_foundation::base::{CFGetTypeID, CFHash, CFRange, CFType, CFTypeRef, TCFType};
 use core_foundation::boolean::CFBoolean;
 use core_foundation::dictionary::CFDictionary;
 use core_foundation::string::CFString;
@@ -27,6 +30,9 @@ unsafe extern "C" {
 /// Roles that can have focus but never take typed text.
 const NON_TEXT_ROLES: &[&str] =
     &["AXButton", "AXCheckBox", "AXRadioButton", "AXMenuItem", "AXMenuBarItem", "AXImage", "AXPopUpButton", "AXSlider"];
+
+/// Seconds one accessibility reply may take: a hung app must not hang dictation.
+const AX_TIMEOUT: f32 = 0.25;
 
 /// kVK_ANSI_V: the V key position, independent of keyboard layout.
 const KEY_V: u32 = 9;
@@ -56,13 +62,72 @@ impl MacPlatform {
         let pid = objc2_app_kit::NSWorkspace::sharedWorkspace().frontmostApplication()?.processIdentifier();
         let app = unsafe { CFType::wrap_under_create_rule(AXUIElementCreateApplication(pid) as CFTypeRef) };
         let el = app.as_CFTypeRef() as AXUIElementRef;
-        unsafe { AXUIElementSetMessagingTimeout(el, 0.25) };
+        unsafe { AXUIElementSetMessagingTimeout(el, AX_TIMEOUT) };
         if self.enabled.lock().unwrap().insert(pid) {
             let key = CFString::new("AXManualAccessibility");
             unsafe { AXUIElementSetAttributeValue(el, key.as_concrete_TypeRef(), CFBoolean::true_value().as_CFTypeRef()) };
         }
         Some(app)
     }
+
+    /// The element with keyboard focus, in the frontmost app.
+    fn focused(&self) -> Result<CFType, AXError> {
+        let root = self.front_app_element().unwrap_or_else(|| {
+            let sys = unsafe { CFType::wrap_under_create_rule(AXUIElementCreateSystemWide() as CFTypeRef) };
+            // A hung app must not hang dictation.
+            unsafe { AXUIElementSetMessagingTimeout(sys.as_CFTypeRef() as AXUIElementRef, AX_TIMEOUT) };
+            sys
+        });
+        attr_or_err(root.as_CFTypeRef() as AXUIElementRef, kAXFocusedUIElementAttribute)
+    }
+
+    /// The focused element and its id, with the time limit on its own calls too.
+    fn caret_element(&self) -> Option<(CFType, u64)> {
+        let focused = self.focused().ok()?;
+        unsafe { AXUIElementSetMessagingTimeout(focused.as_CFTypeRef() as AXUIElementRef, AX_TIMEOUT) };
+        let id = unsafe { CFHash(focused.as_CFTypeRef()) } as u64;
+        Some((focused, id))
+    }
+}
+
+/// The selection as (location, length) in UTF-16 units.
+fn selected_range(el: AXUIElementRef) -> Option<(usize, usize)> {
+    let value = attr(el, kAXSelectedTextRangeAttribute)?;
+    // Only an AXValue that holds a range may be read as one.
+    if unsafe { CFGetTypeID(value.as_CFTypeRef()) != AXValueGetTypeID() } {
+        return None;
+    }
+    let value_ref = value.as_CFTypeRef() as AXValueRef;
+    if unsafe { AXValueGetType(value_ref) } != kAXValueTypeCFRange {
+        return None;
+    }
+    let mut r = CFRange { location: 0, length: 0 };
+    if !unsafe { AXValueGetValue(value_ref, kAXValueTypeCFRange, (&raw mut r).cast::<c_void>()) } {
+        return None;
+    }
+    Some((usize::try_from(r.location).ok()?, usize::try_from(r.length).ok()?))
+}
+
+fn set_range(el: AXUIElementRef, location: usize, length: usize) -> bool {
+    let r = CFRange { location: location as isize, length: length as isize };
+    let value = unsafe { AXValueCreate(kAXValueTypeCFRange, (&raw const r).cast::<c_void>()) };
+    if value.is_null() {
+        return false;
+    }
+    // Create rule: released when `value` drops.
+    let value = unsafe { CFType::wrap_under_create_rule(value as CFTypeRef) };
+    let key = CFString::new(kAXSelectedTextRangeAttribute);
+    let err = unsafe { AXUIElementSetAttributeValue(el, key.as_concrete_TypeRef(), value.as_CFTypeRef()) };
+    err == kAXErrorSuccess
+}
+
+/// A paste replaces a selection only in editable text. A terminal's scrollback
+/// can be selected too, and there the paste would be typed after the original.
+fn editable(el: AXUIElementRef) -> bool {
+    let key = CFString::new(kAXSelectedTextAttribute);
+    let mut settable = 0;
+    let err = unsafe { AXUIElementIsAttributeSettable(el, key.as_concrete_TypeRef(), &mut settable) };
+    err == kAXErrorSuccess && settable != 0
 }
 
 /// Owned AX attribute value, or the AX error when the element does not give it.
@@ -96,13 +161,7 @@ fn clipboard() -> Option<arboard::Clipboard> {
 
 impl Platform for MacPlatform {
     fn focused_field(&self) -> Option<FieldText> {
-        let root = self.front_app_element().unwrap_or_else(|| {
-            let sys = unsafe { CFType::wrap_under_create_rule(AXUIElementCreateSystemWide() as CFTypeRef) };
-            // A hung app must not hang dictation.
-            unsafe { AXUIElementSetMessagingTimeout(sys.as_CFTypeRef() as AXUIElementRef, 0.25) };
-            sys
-        });
-        let focused = match attr_or_err(root.as_CFTypeRef() as AXUIElementRef, kAXFocusedUIElementAttribute) {
+        let focused = match self.focused() {
             Ok(f) => f,
             Err(e) => return field_when_unreadable(e),
         };
@@ -116,6 +175,35 @@ impl Platform for MacPlatform {
             is_password: attr_string(el, kAXSubroleAttribute).as_deref() == Some(kAXSecureTextFieldSubrole),
             element_id: unsafe { CFHash(focused.as_CFTypeRef()) } as u64,
         })
+    }
+
+    fn caret(&self) -> Option<Caret> {
+        let (focused, element_id) = self.caret_element()?;
+        let (offset, length) = selected_range(focused.as_CFTypeRef() as AXUIElementRef)?;
+        (length == 0).then_some(Caret { element_id, offset })
+    }
+
+    fn select_before_caret(&self, caret: Caret, expected: &str) -> bool {
+        let Some((focused, element_id)) = self.caret_element() else { return false };
+        let el = focused.as_CFTypeRef() as AXUIElementRef;
+        if element_id != caret.element_id || selected_range(el) != Some((caret.offset, 0)) || !editable(el) {
+            return false;
+        }
+        let Some((start, len)) = units_before(caret.offset, expected) else { return false };
+        if set_range(el, start, len) && attr_string(el, kAXSelectedTextAttribute).as_deref() == Some(expected) {
+            return true;
+        }
+        // Also after a failed set: a slow app may still apply it.
+        set_range(el, caret.offset, 0);
+        false
+    }
+
+    fn place_caret(&self, caret: Caret) {
+        if let Some((focused, element_id)) = self.caret_element()
+            && element_id == caret.element_id
+        {
+            set_range(focused.as_CFTypeRef() as AXUIElementRef, caret.offset, 0);
+        }
     }
 
     fn secure_input(&self) -> bool {

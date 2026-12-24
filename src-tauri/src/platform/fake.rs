@@ -1,6 +1,6 @@
 //! Scripted platform for tests: focused-field values are served in order (the
 //! last one repeats), pastes are recorded, and the clipboard is in memory.
-use super::{ClipboardSnapshot, FieldText, PasteOutcome, Platform};
+use super::{Caret, ClipboardSnapshot, FieldText, PasteOutcome, Platform, units_before};
 use std::collections::VecDeque;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -12,6 +12,12 @@ pub struct FakePlatform {
     clipboard: Mutex<ClipboardSnapshot>,
     secure: AtomicBool,
     app_fails: AtomicBool,
+    paste_fails: AtomicBool,
+    caret: Mutex<Option<Caret>>,
+    /// The focused field's text, for selections.
+    document: Mutex<String>,
+    selections: Mutex<Vec<String>>,
+    placed: Mutex<Vec<Caret>>,
     start: Instant,
     slept: Mutex<Duration>,
 }
@@ -24,6 +30,11 @@ impl FakePlatform {
             clipboard: Mutex::new(ClipboardSnapshot::Empty),
             secure: AtomicBool::new(false),
             app_fails: AtomicBool::new(false),
+            paste_fails: AtomicBool::new(false),
+            caret: Mutex::new(None),
+            document: Mutex::new(String::new()),
+            selections: Mutex::new(vec![]),
+            placed: Mutex::new(vec![]),
             start: Instant::now(),
             slept: Mutex::new(Duration::ZERO),
         }
@@ -40,6 +51,29 @@ impl FakePlatform {
 
     pub fn fail_frontmost_app(&self) {
         self.app_fails.store(true, Ordering::SeqCst);
+    }
+
+    pub fn set_caret(&self, caret: Option<Caret>) {
+        *self.caret.lock().unwrap() = caret;
+    }
+
+    pub fn set_document(&self, text: &str) {
+        *self.document.lock().unwrap() = text.into();
+    }
+
+    /// The paste shortcut cannot be sent.
+    pub fn fail_paste(&self) {
+        self.paste_fails.store(true, Ordering::SeqCst);
+    }
+
+    /// Text of each selection that succeeded.
+    pub fn selections(&self) -> Vec<String> {
+        self.selections.lock().unwrap().clone()
+    }
+
+    /// Carets put back after a selection.
+    pub fn placed(&self) -> Vec<Caret> {
+        self.placed.lock().unwrap().clone()
     }
 
     /// Virtual time slept so far.
@@ -72,11 +106,29 @@ impl Platform for FakePlatform {
     }
     fn paste(&self, text: &str) -> PasteOutcome {
         *self.clipboard.lock().unwrap() = ClipboardSnapshot::Text(text.into());
+        if self.paste_fails.load(Ordering::SeqCst) {
+            return PasteOutcome::Copied;
+        }
         self.pastes.lock().unwrap().push(text.into());
         PasteOutcome::Pasted
     }
     fn accessibility_trusted(&self, _prompt: bool) -> bool {
         true
+    }
+    fn caret(&self) -> Option<Caret> {
+        *self.caret.lock().unwrap()
+    }
+    fn select_before_caret(&self, caret: Caret, expected: &str) -> bool {
+        let units: Vec<u16> = self.document.lock().unwrap().encode_utf16().collect();
+        let read = units_before(caret.offset, expected).and_then(|(start, len)| units.get(start..start + len));
+        let ok = self.caret() == Some(caret) && read.is_some_and(|r| String::from_utf16_lossy(r) == expected);
+        if ok {
+            self.selections.lock().unwrap().push(expected.into());
+        }
+        ok
+    }
+    fn place_caret(&self, caret: Caret) {
+        self.placed.lock().unwrap().push(caret);
     }
     fn now(&self) -> Instant {
         self.start + self.slept()

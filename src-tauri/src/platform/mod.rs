@@ -9,6 +9,20 @@ pub struct FieldText {
     pub element_id: u64,
 }
 
+/// A collapsed selection in a text field: where typing would go.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Caret {
+    pub element_id: u64,
+    /// UTF-16 units from the start of the field.
+    pub offset: usize,
+}
+
+/// Start and length, in UTF-16 units, of `text` if it ends at `offset`.
+pub fn units_before(offset: usize, text: &str) -> Option<(usize, usize)> {
+    let len = text.encode_utf16().count();
+    (len > 0).then_some((offset.checked_sub(len)?, len))
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PasteOutcome {
     Pasted,
@@ -40,6 +54,18 @@ pub trait Platform: Send + Sync {
     /// Put `text` on the clipboard and send the OS paste shortcut.
     fn paste(&self, text: &str) -> PasteOutcome;
     fn accessibility_trusted(&self, prompt: bool) -> bool;
+    /// The caret in the focused field. None when it cannot be read or text is selected.
+    fn caret(&self) -> Option<Caret> {
+        None
+    }
+    /// Select `expected` just before `caret`. True only when the caret is still
+    /// there and the selection reads back as `expected`; otherwise the caret is
+    /// left or put back where it was.
+    fn select_before_caret(&self, _caret: Caret, _expected: &str) -> bool {
+        false
+    }
+    /// Drop a selection again when the paste over it never went out.
+    fn place_caret(&self, _caret: Caret) {}
     /// Wall clock and sleep, here so tests can run on a virtual clock.
     fn now(&self) -> Instant {
         Instant::now()
@@ -70,13 +96,15 @@ const PASTE_MAX: Duration = Duration::from_secs(1);
 
 /// Wait until the pasted text shows up in the field, so the clipboard is not
 /// restored before a slow app has read it (it could paste the old clipboard).
-fn wait_for_paste(platform: &dyn Platform, text: &str) {
+/// `was` is the field before the paste: it may have held `text` already (the same
+/// sentence earlier, or one that only loses a letter in a swap).
+fn wait_for_paste(platform: &dyn Platform, text: &str, was: &str) {
     let start = platform.now();
     platform.sleep(PASTE_SETTLE);
     let mut readable = false;
     loop {
         if let Some(f) = platform.focused_field() {
-            if f.value.contains(text) {
+            if f.value != was && f.value.contains(text) {
                 return;
             }
             readable |= !f.value.is_empty();
@@ -114,16 +142,22 @@ pub fn insert_into(platform: &dyn Platform, text: &str) -> (PasteOutcome, Option
     // ponytail: caret position unknown, so the end of the value stands in for "before the caret".
     let needs_space = field.value.chars().last().is_some_and(|c| !c.is_whitespace());
     let text = if needs_space { format!(" {text}") } else { text.to_string() };
+    eprintln!("timing: field read {field_ms} ms");
+    (paste_restoring(platform, &text, ""), Some(field))
+}
+
+/// Paste `text`, then put the user's clipboard back once the field has it.
+pub fn paste_restoring(platform: &dyn Platform, text: &str, was: &str) -> PasteOutcome {
     let t = Instant::now();
     let before = platform.snapshot_clipboard();
-    let outcome = platform.paste(&text);
+    let outcome = platform.paste(text);
     let sent = t.elapsed().as_millis();
     if outcome == PasteOutcome::Pasted {
-        wait_for_paste(platform, text.trim());
+        wait_for_paste(platform, text.trim(), was);
         platform.restore_clipboard(before);
     }
-    eprintln!("timing: field read {field_ms} ms, paste sent {sent} ms, landed+restored {} ms", t.elapsed().as_millis());
-    (outcome, Some(field))
+    eprintln!("timing: paste sent {sent} ms, landed+restored {} ms", t.elapsed().as_millis());
+    outcome
 }
 
 #[cfg(test)]
@@ -213,6 +247,47 @@ mod tests {
         insert(&p, "Hello.");
         assert_eq!(p.slept(), Duration::from_millis(500));
         assert!(matches!(p.snapshot_clipboard(), ClipboardSnapshot::Empty), "empty clipboard restored as empty");
+    }
+
+    #[test]
+    fn paste_restoring_restores_the_clipboard() {
+        let p = FakePlatform::new(vec![field("abc nahin", false)]);
+        p.restore_clipboard(ClipboardSnapshot::Text("mine".into()));
+        assert_eq!(paste_restoring(&p, "nahin", ""), PasteOutcome::Pasted);
+        assert_eq!(p.pastes(), vec!["nahin"]);
+        assert_eq!(clip_text(&p).as_deref(), Some("mine"));
+    }
+
+    /// Text the field already held must not count as the paste having landed.
+    #[test]
+    fn paste_restoring_waits_for_the_field_to_change() {
+        let p = FakePlatform::new(vec![field("hain", false), field("hain", false), field("hai", false)]);
+        paste_restoring(&p, "hai", "hain");
+        assert_eq!(p.slept(), Duration::from_millis(250));
+    }
+
+    #[test]
+    fn units_before_counts_utf16() {
+        // Four Devanagari units, a space, and two for the emoji.
+        assert_eq!("\u{0928}\u{0939}\u{0940}\u{0902} \u{1F600}".encode_utf16().count(), 7);
+        assert_eq!(units_before(10, "\u{0928}\u{0939}\u{0940}\u{0902} \u{1F600}"), Some((3, 7)));
+        assert_eq!(units_before(7, "\u{0928}\u{0939}\u{0940}\u{0902} \u{1F600}"), Some((0, 7)));
+        assert_eq!(units_before(6, "\u{0928}\u{0939}\u{0940}\u{0902} \u{1F600}"), None);
+        assert_eq!(units_before(6, ""), None);
+    }
+
+    #[test]
+    fn fake_selection_checks_caret_and_text() {
+        let p = FakePlatform::new(vec![None]);
+        let text = "\u{1F600} \u{092E}\u{0948}\u{0902} \u{0928}\u{0947}";
+        let caret = Caret { element_id: 7, offset: text.encode_utf16().count() };
+        p.set_document(text);
+        p.set_caret(Some(caret));
+        assert!(!p.select_before_caret(Caret { offset: caret.offset - 1, ..caret }, "\u{0928}\u{0947}"));
+        assert!(!p.select_before_caret(Caret { element_id: 8, ..caret }, "\u{0928}\u{0947}"));
+        assert!(!p.select_before_caret(caret, "\u{092E}\u{0948}\u{0902}"));
+        assert!(p.select_before_caret(caret, "\u{092E}\u{0948}\u{0902} \u{0928}\u{0947}"));
+        assert_eq!(p.selections(), vec!["\u{092E}\u{0948}\u{0902} \u{0928}\u{0947}"]);
     }
 
     #[cfg(target_os = "macos")]
