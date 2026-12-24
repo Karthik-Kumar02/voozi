@@ -11,6 +11,7 @@ pub struct FakePlatform {
     pastes: Mutex<Vec<String>>,
     clipboard: Mutex<ClipboardSnapshot>,
     secure: AtomicBool,
+    app_fails: AtomicBool,
     start: Instant,
     slept: Mutex<Duration>,
 }
@@ -22,6 +23,7 @@ impl FakePlatform {
             pastes: Mutex::new(vec![]),
             clipboard: Mutex::new(ClipboardSnapshot::Empty),
             secure: AtomicBool::new(false),
+            app_fails: AtomicBool::new(false),
             start: Instant::now(),
             slept: Mutex::new(Duration::ZERO),
         }
@@ -34,6 +36,10 @@ impl FakePlatform {
 
     pub fn set_secure_input(&self, on: bool) {
         self.secure.store(on, Ordering::SeqCst);
+    }
+
+    pub fn fail_frontmost_app(&self) {
+        self.app_fails.store(true, Ordering::SeqCst);
     }
 
     /// Virtual time slept so far.
@@ -55,6 +61,7 @@ impl Platform for FakePlatform {
         self.secure.load(Ordering::SeqCst)
     }
     fn frontmost_app(&self) -> Option<String> {
+        assert!(!self.app_fails.load(Ordering::SeqCst), "scripted frontmost_app failure");
         Some("FakeApp".into())
     }
     fn snapshot_clipboard(&self) -> ClipboardSnapshot {

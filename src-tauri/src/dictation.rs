@@ -137,8 +137,13 @@ pub async fn process(deps: &Deps, mut samples_16k: Vec<f32>) -> Outcome {
         return Outcome::Quiet;
     }
     let dict = deps.dict.lock().unwrap().clone();
+    // Read once, before cleanup: it picks the punctuation profile and goes into history. A failure
+    // means the default profile, never a lost dictation.
+    let platform = deps.platform.clone();
+    let app = tokio::task::spawn_blocking(move || platform.frontmost_app()).await.unwrap_or(None);
+    let profile = settings.punctuation_for(app.as_deref());
     let t = Instant::now();
-    let cleaned = clean(&raw, &dict, settings.language, settings.punctuation, deps.provider.as_ref()).await;
+    let cleaned = clean(&raw, &dict, settings.language, profile, deps.provider.as_ref()).await;
     let clean_ms = t.elapsed().as_millis();
     if !cleaned.used_words.is_empty() {
         let now = now_ms() / 1000;
@@ -153,12 +158,9 @@ pub async fn process(deps: &Deps, mut samples_16k: Vec<f32>) -> Outcome {
     let platform = deps.platform.clone();
     let text = cleaned.text.clone();
     let t = Instant::now();
-    let (app, (pasted, field)) = tokio::task::spawn_blocking(move || {
-        let app = platform.frontmost_app();
-        (app, insert_into(platform.as_ref(), &text))
-    })
-    .await
-    .unwrap_or((None, (PasteOutcome::Copied, None)));
+    let (pasted, field) = tokio::task::spawn_blocking(move || insert_into(platform.as_ref(), &text))
+        .await
+        .unwrap_or((PasteOutcome::Copied, None));
     // Stage times only, never the transcript.
     eprintln!(
         "timing: audio {audio_ms} ms, asr {asr_ms} ms, cleanup {clean_ms} ms{}, insert {} ms, words {}",
@@ -414,7 +416,7 @@ pub(crate) mod tests {
     use async_trait::async_trait;
     use voozi_core::audio::{SILENT_DB, speech_level_db};
     use voozi_core::providers::{OllamaProvider, Skip};
-    use voozi_core::settings::{Language, LocalEngineKind};
+    use voozi_core::settings::{Language, LocalEngineKind, Punctuation};
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use std::time::Instant;
 
@@ -531,6 +533,27 @@ pub(crate) mod tests {
     /// Loud enough to pass the silence gate.
     fn speech() -> Vec<f32> {
         (0..16_000).map(|i| ((i as f32) * 0.05).sin() * 0.3).collect()
+    }
+
+    #[tokio::test]
+    async fn app_rule_picks_the_profile() {
+        let p = Arc::new(FakePlatform::new(vec![field("", 1)]));
+        let d = deps(p, "see you at 5", Arc::new(Echo));
+        d.settings.lock().unwrap().punctuation_apps.insert("fakeapp".into(), Punctuation::Casual);
+        assert!(matches!(process(&d, speech()).await, Outcome::Inserted { ref text, .. } if text == "See you at 5"));
+        assert_eq!(d.history.lock().unwrap().items.back().unwrap().app.as_deref(), Some("FakeApp"));
+        d.settings.lock().unwrap().punctuation_apps.clear();
+        assert!(matches!(process(&d, speech()).await, Outcome::Inserted { ref text, .. } if text == "See you at 5."));
+    }
+
+    #[tokio::test]
+    async fn a_failing_frontmost_app_does_not_lose_the_dictation() {
+        let p = Arc::new(FakePlatform::new(vec![field("", 1)]));
+        p.fail_frontmost_app();
+        let d = deps(p.clone(), "see you at 5", Arc::new(Echo));
+        assert!(matches!(process(&d, speech()).await, Outcome::Inserted { .. }));
+        assert_eq!(p.pastes(), ["See you at 5."]);
+        assert_eq!(d.history.lock().unwrap().items.back().unwrap().app, None);
     }
 
     fn enter_now() -> std::sync::mpsc::Receiver<()> {
