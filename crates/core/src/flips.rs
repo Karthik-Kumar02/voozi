@@ -27,8 +27,8 @@ pub const WATCH: &[Watch] = &[
     watch("है", &["hai"], &["हैं"]),
     watch("हैं", &["hain"], &["है"]),
     watch("था", &["tha"], &["थी", "थे"]),
-    watch("थी", &["thi"], &["था", "थे"]),
-    watch("थे", &["the"], &["था", "थी"]),
+    watch("थी", &["thi", "thie"], &["था", "थे"]),
+    watch("थे", &["the", "thhe"], &["था", "थी"]),
 ];
 
 /// The entry for a Devanagari word, or for a Roman form in any case.
@@ -136,4 +136,36 @@ pub fn replace_nth_word(text: &str, forms: &[&str], n: usize, to: &str) -> Optio
         to[..1].make_ascii_uppercase();
     }
     Some(format!("{}{to}{}", &text[..at], &text[at + core.len()..]))
+}
+
+/// The Swap for an `Ask`, found in the text that was pasted.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Fix {
+    /// As it stands in the pasted text, lowercased.
+    pub heard: String,
+    pub meant: String,
+    /// The pasted text with that one word replaced.
+    pub corrected: String,
+}
+
+/// Where `ask.heard` of the transcript `raw` ended up in `pasted`, in either
+/// script. It overwrites the user's text later, so None unless the word is there
+/// exactly as often as in `raw`, in one script only.
+pub fn locate_fix(pasted: &str, raw: &str, ask: &Ask) -> Option<Fix> {
+    let heard = watch_entry(&ask.heard)?;
+    let meant = watch_entry(&ask.meant)?;
+    let devanagari = [heard.word];
+    let n = count_words(raw, &devanagari);
+    let in_devanagari = count_words(pasted, &devanagari);
+    let in_roman = count_words(pasted, heard.roman);
+    let (forms, to): (&[&str], &str) = if in_devanagari == n && in_roman == 0 {
+        (&devanagari, meant.word)
+    // A Roman form in `raw` is an English word ("the", "mat"): it could be taken for this one.
+    } else if in_roman == n && in_devanagari == 0 && count_words(raw, heard.roman) == 0 {
+        (heard.roman, meant.roman[0])
+    } else {
+        return None;
+    };
+    let (_, found) = matches(pasted, forms).nth(ask.nth)?;
+    Some(Fix { heard: found.to_lowercase(), meant: to.into(), corrected: replace_nth_word(pasted, forms, ask.nth, to)? })
 }

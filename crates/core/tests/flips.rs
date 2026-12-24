@@ -72,3 +72,73 @@ fn splice_changes_only_the_nth_word() {
     assert_eq!(replace_nth_word("मैं ने  कहा।", &["ने"], 0, "नहीं").unwrap(), "मैं नहीं  कहा।");
     assert!(replace_nth_word(t, &["ne"], 2, "nahin").is_none());
 }
+
+#[test]
+fn fix_in_roman_after_cleanup() {
+    let f = locate_fix("Maine bola tha ki main kal ne aaunga.", "मैंने बोला था कि मैं कल ने आऊँगा", &ask("ने", "नहीं", 0)).unwrap();
+    assert_eq!(f, Fix { heard: "ne".into(), meant: "nahin".into(), corrected: "Maine bola tha ki main kal nahin aaunga.".into() });
+    assert_eq!(locate_fix("Woh aaye the. The end.", "वो आए थे", &ask("थे", "थी", 0)), None);
+}
+
+#[test]
+fn fix_in_devanagari_when_pasted_in_hindi() {
+    let f = locate_fix("उसने कहा कि वो ने आएगा।", "उसने कहा कि वो ने आएगा", &ask("ने", "नहीं", 0)).unwrap();
+    assert_eq!(f.corrected, "उसने कहा कि वो नहीं आएगा।");
+    assert_eq!((f.heard.as_str(), f.meant.as_str()), ("ने", "नहीं"));
+}
+
+#[test]
+fn fix_refused_when_counts_differ() {
+    assert_eq!(locate_fix("Na, it is the na.", "ना", &ask("ना", "ने", 0)), None);
+    assert_eq!(locate_fix("Main ne kaha.", "मैं ने कहा ने", &ask("ने", "नहीं", 1)), None);
+    assert_eq!(locate_fix("Main ne कहा ने", "मैं ने कहा ने", &ask("ने", "नहीं", 1)), None);
+}
+
+#[test]
+fn fix_never_lands_on_an_english_the() {
+    let a = ask("थे", "था", 0);
+    let raw = "the files वो लाए थे";
+    assert_eq!(locate_fix("The files woh laaye the.", raw, &a), None);
+    // Cleanup dropped the Hindi word: the one "the" left is the English article.
+    assert_eq!(locate_fix("The files woh laaye.", raw, &a), None);
+}
+
+#[test]
+fn fix_picks_the_asked_one_of_two_same_words() {
+    let (raw, pasted) = ("वो ने आया और ये ने आएगा", "Woh ne aaya aur ye ne aayega.");
+    assert_eq!(locate_fix(pasted, raw, &ask("ने", "नहीं", 0)).unwrap().corrected, "Woh nahin aaya aur ye ne aayega.");
+    assert_eq!(locate_fix(pasted, raw, &ask("ने", "नहीं", 1)).unwrap().corrected, "Woh ne aaya aur ye nahin aayega.");
+    assert_eq!(locate_fix(pasted, raw, &ask("ने", "नहीं", 2)), None);
+}
+
+#[test]
+fn fix_keeps_punctuation_and_capitals() {
+    assert_eq!(locate_fix("Ne, main nahi jaunga.", "ने मैं नहीं जाऊँगा", &ask("ने", "नहीं", 0)).unwrap().corrected, "Nahin, main nahi jaunga.");
+    let f = locate_fix("Usne kaha, “Nahi!” Phir chala gaya.", "उसने कहा नहीं फिर चला गया", &ask("नहीं", "ने", 0)).unwrap();
+    assert_eq!(f, Fix { heard: "nahi".into(), meant: "ne".into(), corrected: "Usne kaha, “Ne!” Phir chala gaya.".into() });
+}
+
+#[test]
+fn fix_needs_text_on_both_sides() {
+    let a = ask("ने", "नहीं", 0);
+    for (pasted, raw) in [("", ""), ("", "मैं ने कहा"), ("Main ne kaha.", "")] {
+        assert_eq!(locate_fix(pasted, raw, &a), None);
+    }
+}
+
+#[test]
+fn fix_tells_words_apart_by_their_marks() {
+    let text = "वो हैं, यह है।";
+    assert_eq!(locate_fix(text, text, &ask("है", "हैं", 0)).unwrap().corrected, "वो हैं, यह हैं।");
+    assert_eq!(locate_fix(text, text, &ask("हैं", "है", 0)).unwrap().corrected, "वो है, यह है।");
+    // ना inside नाम, and नहीं spelt with another nasal mark, are other words.
+    assert_eq!(locate_fix("नाम नहीँ", "नाम नहीँ", &ask("ना", "ने", 0)), None);
+    assert_eq!(locate_fix("नाम नहीँ", "नाम नहीँ", &ask("नहीं", "ने", 0)), None);
+}
+
+#[test]
+fn fix_finds_the_spellings_mini_writes() {
+    let f = locate_fix("Wo lunch par gaye thhe.", "वो lunch पर गए थे", &ask("थे", "था", 0)).unwrap();
+    assert_eq!(f.corrected, "Wo lunch par gaye tha.");
+    assert_eq!(locate_fix("Flight late thie.", "flight late थी", &ask("थी", "था", 0)).unwrap().heard, "thie");
+}
