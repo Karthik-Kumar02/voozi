@@ -1,4 +1,5 @@
 #![allow(dead_code)]
+pub mod punct;
 use voozi_core::dictionary::Dictionary;
 
 /// The spike's dictionary, shared by the swap, pipeline, and spike tests.

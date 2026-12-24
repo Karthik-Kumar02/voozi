@@ -1,0 +1,17 @@
+[
+  {"raw": "we can move the review to thursday because half the team is travelling on wednesday and nobody has read the draft yet",
+   "textbook": "We can move the review to Thursday, because half the team is travelling on Wednesday, and nobody has read the draft yet.",
+   "natural": "We can move the review to Thursday, because half the team is travelling on Wednesday and nobody has read the draft yet.",
+   "casual": "We can move the review to Thursday because half the team is travelling on Wednesday and nobody has read the draft yet",
+   "tags": ["long"]},
+  {"raw": "the reports is ready for you",
+   "textbook": "The reports are ready for you.",
+   "natural": "The reports is ready for you.",
+   "casual": "The reports is ready for you",
+   "tags": ["grammar"]},
+  {"raw": "kal subah jaldi nikalna hai, traffic bahut hota hai",
+   "textbook": "Kal subah jaldi nikalna hai. Traffic bahut hota hai.",
+   "natural": "Kal subah jaldi nikalna hai, traffic bahut hota hai.",
+   "casual": "Kal subah jaldi nikalna hai, traffic bahut hota hai",
+   "tags": ["hinglish"]}
+]
