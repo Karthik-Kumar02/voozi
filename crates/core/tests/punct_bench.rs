@@ -2,14 +2,13 @@
 //! made-up transcripts in `fixtures/punct_cases.json` (commas, end marks, dashes, grammar, words).
 //! BENCH_PROFILE=textbook|natural (default)|casual picks the expected version.
 //! BENCH_BACKEND=ollama|openai, BENCH_URL, BENCH_MODEL, BENCH_TOKEN (openai only).
-//! BENCH_PUNCT_FIX=1 applies `finish_sentence_from`, as `LocalEngine` does for the bundled model.
 //! Run: cargo test --release -p voozi-core --test punct_bench -- --ignored --nocapture
 mod common;
-use async_trait::async_trait;
+use common::{PROFILES, profile};
 use common::punct::{Tally, comma_pairs, ends_ok, has_dash, long_without_comma, tally_case, word_edits, words};
 use serde::Deserialize;
-use std::time::{Duration, Instant};
-use voozi_core::pipeline::{clean, finish_sentence_from};
+use std::time::Instant;
+use voozi_core::pipeline::clean;
 use voozi_core::providers::{CleanupProvider, OllamaProvider, OpenAiProvider};
 use voozi_core::settings::{Language, Punctuation};
 
@@ -48,14 +47,6 @@ impl Case {
     }
 }
 
-const PROFILES: [(&str, Punctuation); 3] =
-    [("textbook", Punctuation::Textbook), ("natural", Punctuation::Natural), ("casual", Punctuation::Casual)];
-
-fn profile() -> (&'static str, Punctuation) {
-    let name = std::env::var("BENCH_PROFILE").unwrap_or_else(|_| "natural".into());
-    *PROFILES.iter().find(|(n, _)| *n == name).unwrap_or_else(|| panic!("unknown BENCH_PROFILE {name}"))
-}
-
 fn cases() -> Vec<Case> {
     serde_json::from_str(include_str!("fixtures/punct_cases.json")).unwrap()
 }
@@ -85,24 +76,7 @@ fn missed_bars(t: &Tally, p: Punctuation) -> Vec<&'static str> {
     .collect()
 }
 
-struct Punctuated(Box<dyn CleanupProvider>);
-
-#[async_trait]
-impl CleanupProvider for Punctuated {
-    fn base_timeout(&self) -> Duration {
-        self.0.base_timeout()
-    }
-    async fn clean(&self, system: &str, text: &str) -> anyhow::Result<String> {
-        self.0.clean(system, text).await.map(|t| finish_sentence_from(&t, text))
-    }
-}
-
 fn provider() -> Box<dyn CleanupProvider> {
-    let p = backend();
-    if std::env::var("BENCH_PUNCT_FIX").is_ok_and(|v| v == "1") { Box::new(Punctuated(p)) } else { p }
-}
-
-fn backend() -> Box<dyn CleanupProvider> {
     let env = |k: &str| std::env::var(k).ok();
     match env("BENCH_BACKEND").as_deref() {
         Some("openai") => Box::new(OpenAiProvider {
@@ -251,7 +225,7 @@ async fn punctuation_profiles_hold() {
     let mut t = Tally::default();
     for (i, c) in cases().iter().enumerate() {
         let start = Instant::now();
-        let out = clean(&c.raw, &dict, c.language(), provider.as_ref()).await;
+        let out = clean(&c.raw, &dict, c.language(), p, provider.as_ref()).await;
         let ms = start.elapsed().as_millis();
         let mut one = Tally::default();
         tally_case(&mut one, &c.raw, c.expected(p), &out.text, &c.tags, p);

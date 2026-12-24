@@ -24,18 +24,24 @@ pub struct Cleaned {
     pub used_words: Vec<String>,
 }
 
-pub async fn clean(raw: &str, dict: &Dictionary, lang: Language, provider: &dyn CleanupProvider) -> Cleaned {
+pub async fn clean(
+    raw: &str,
+    dict: &Dictionary,
+    lang: Language,
+    profile: Punctuation,
+    provider: &dyn CleanupProvider,
+) -> Cleaned {
     // Fix heard-as forms before the model too: it transliterates Devanagari
     // forms ("रिया" to "Rhea") so the post-cleanup pass alone would never see
     // them. Snippets expand only afterward, so they never reach a provider.
     let (pre, mut used_words) = apply_heard_swaps(raw.trim(), dict);
-    let system = system_prompt(lang, &dict.hints(200));
+    let system = system_prompt(lang, &dict.hints(200), profile);
     let limit = timeout_for(provider.base_timeout(), &pre);
     let (model, skipped) = match tokio::time::timeout(limit, provider.clean(&system, &user_message(&pre))).await {
         Ok(Ok(s)) => match strip_transcript_tags(&s) {
             "" => (None, Some(Skip::EngineError)),
             t if looks_like_reply(&pre, t) => (None, Some(Skip::Replied)),
-            t => (Some(t.to_string()), None),
+            t => (Some(finish_punctuation(t, &pre, profile)), None),
         },
         Ok(Err(e)) => (None, Some(e.downcast_ref::<Skip>().copied().unwrap_or(Skip::EngineError))),
         Err(_) => (None, Some(Skip::TooSlow)),

@@ -7,10 +7,10 @@ use async_trait::async_trait;
 use serde::Serialize;
 use voozi_core::model_store::model_dir;
 use voozi_core::models::ModelSpec;
-use voozi_core::pipeline::{finish_sentence_from, warm_up};
-use voozi_core::prompt::{strip_transcript_tags, system_prompt};
+use voozi_core::pipeline::warm_up;
+use voozi_core::prompt::system_prompt;
 use voozi_core::providers::{CleanupProvider, OllamaProvider, OpenAiProvider};
-use voozi_core::settings::Language;
+use voozi_core::settings::{Language, Punctuation};
 use voozi_core::setup::{OllamaStatus, ollama_status};
 use std::ffi::OsString;
 use std::fs;
@@ -24,10 +24,6 @@ use std::time::{Duration, Instant};
 pub trait Candidate: Send + Sync {
     fn name(&self) -> &'static str;
     async fn start(&self) -> anyhow::Result<Running>;
-    /// Small models can drop the final punctuation, so the bundled model's replies go through `finish_sentence_from`.
-    fn punctuate(&self) -> bool {
-        false
-    }
 }
 
 pub struct Running {
@@ -99,10 +95,6 @@ impl Candidate for SpawnCandidate {
         self.name
     }
 
-    fn punctuate(&self) -> bool {
-        true
-    }
-
     async fn start(&self) -> anyhow::Result<Running> {
         if !self.model_dir.exists() {
             bail!("model not downloaded: {}", self.model_dir.display());
@@ -140,7 +132,7 @@ impl Candidate for SpawnCandidate {
             }
 
             let provider = OpenAiProvider { base_url: format!("http://127.0.0.1:{port}"), token: token.clone(), model: self.name.into() };
-            let system = system_prompt(Language::Auto, &[]);
+            let system = system_prompt(Language::Auto, &[], Punctuation::Natural);
             let test = provider.clean(&system, "um hello there");
             match tokio::time::timeout(Duration::from_secs(30), test).await {
                 Ok(Ok(s)) if !s.is_empty() => {}
@@ -381,11 +373,11 @@ impl LocalEngine {
     }
 
     /// Waits while the chain is being walked (within the pipeline's timeout).
-    async fn active_provider(&self) -> anyhow::Result<(Arc<dyn CleanupProvider>, bool)> {
+    async fn active_provider(&self) -> anyhow::Result<Arc<dyn CleanupProvider>> {
         let _walk = self.walk.lock().await;
         let s = self.state.lock().unwrap();
         match &s.active {
-            Some(r) => Ok((r.provider.clone(), self.candidates[s.index].punctuate())),
+            Some(r) => Ok(r.provider.clone()),
             None => bail!("cleanup paused"),
         }
     }
@@ -407,7 +399,7 @@ impl CleanupProvider for LocalEngine {
         self.check_exit().await;
         let mut retried = false;
         loop {
-            let (provider, punctuate) = self.active_provider().await?;
+            let provider = self.active_provider().await?;
             let mut guard = HangGuard { engine: self, done: false };
             let result = provider.clean(system, text).await;
             guard.done = true;
@@ -420,7 +412,7 @@ impl CleanupProvider for LocalEngine {
                         let _ = tokio::spawn(async move { me.restart().await }).await;
                     }
                 }
-                r => return r.map(|t| if punctuate { finish_sentence_from(&t, strip_transcript_tags(text)) } else { t }),
+                r => return r,
             }
         }
     }
@@ -506,7 +498,6 @@ mod tests {
     struct Fake {
         name: &'static str,
         starts: Arc<AtomicUsize>,
-        punctuate: bool,
         start: StartFn,
     }
 
@@ -514,9 +505,6 @@ mod tests {
     impl Candidate for Fake {
         fn name(&self) -> &'static str {
             self.name
-        }
-        fn punctuate(&self) -> bool {
-            self.punctuate
         }
         async fn start(&self) -> anyhow::Result<Running> {
             (self.start)(self.starts.fetch_add(1, Ordering::SeqCst))
@@ -529,7 +517,7 @@ mod tests {
 
     fn fake(name: &'static str, start: impl Fn(usize) -> anyhow::Result<Running> + Send + Sync + 'static) -> (Box<dyn Candidate>, Arc<AtomicUsize>) {
         let starts = Arc::new(AtomicUsize::new(0));
-        (Box::new(Fake { name, starts: starts.clone(), punctuate: false, start: Box::new(start) }), starts)
+        (Box::new(Fake { name, starts: starts.clone(), start: Box::new(start) }), starts)
     }
 
     /// A child process that has already exited, as a crashed helper looks.
@@ -652,15 +640,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn bundled_replies_get_final_punctuation() {
-        let starts = Arc::new(AtomicUsize::new(0));
-        let a = Box::new(Fake { name: "a", starts, punctuate: true, start: Box::new(|_| running(Reply::Text("kya hua"))) });
-        let engine = LocalEngine::new(vec![a]);
-        engine.ensure().await;
-        assert_eq!(engine.clean("s", "t").await.unwrap(), "Kya hua?");
-    }
-
-    #[tokio::test]
     async fn real_refused_connection_is_detected() {
         let port = free_port().unwrap();
         let p = OpenAiProvider { base_url: format!("http://127.0.0.1:{port}"), token: "t".into(), model: "m".into() };
@@ -706,9 +685,11 @@ mod tests {
         let engine = LocalEngine::new(c);
         engine.ensure().await;
         assert_eq!(engine.status(), EngineStatus::Builtin);
-        let out = engine.clean(&system_prompt(Language::Auto, &[]), "um kya tum kal aa rahe ho").await.unwrap();
-        println!("cleaned: {out}");
-        assert!(out.ends_with(['.', '?', '!']));
+        let dict = voozi_core::dictionary::Dictionary::default();
+        let c = voozi_core::pipeline::clean("um kya tum kal aa rahe ho", &dict, Language::Auto, Punctuation::Natural, engine.as_ref()).await;
+        println!("cleaned: {}", c.text);
+        assert_eq!(c.skipped, None);
+        assert!(c.text.ends_with(['.', '?', '!']));
         engine.stop();
     }
 

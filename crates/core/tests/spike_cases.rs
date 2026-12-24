@@ -1,16 +1,14 @@
 //! Live release gate (spec section 6): 15/15 cases pass and at least 14 outputs end in `.`, `?` or `!`.
 //! Default backend is Ollama with gemma4:e4b. Others come from env:
+//! BENCH_PROFILE=textbook|natural (default)|casual (Casual skips the end-mark count: `punct_bench` covers its endings).
 //! BENCH_BACKEND=ollama|openai, BENCH_URL, BENCH_MODEL, BENCH_TOKEN (openai only).
-//! BENCH_PUNCT_FIX=1 applies `finish_sentence_from`, as `LocalEngine` does for the fast (E2B) models.
 //! Run: cargo test --release -p voozi-core --test spike_cases -- --ignored --nocapture
 mod common;
 use serde::Deserialize;
-use async_trait::async_trait;
-use voozi_core::pipeline::{clean, finish_sentence_from};
-use voozi_core::prompt::strip_transcript_tags;
+use voozi_core::pipeline::clean;
 use voozi_core::providers::{CleanupProvider, OllamaProvider, OpenAiProvider};
-use voozi_core::settings::Language;
-use std::time::{Duration, Instant};
+use voozi_core::settings::{Language, Punctuation};
+use std::time::Instant;
 
 #[derive(Deserialize)]
 struct Case {
@@ -23,24 +21,7 @@ struct Case {
     must_not_words: Vec<String>,
 }
 
-struct Punctuated(Box<dyn CleanupProvider>);
-
-#[async_trait]
-impl CleanupProvider for Punctuated {
-    fn base_timeout(&self) -> Duration {
-        self.0.base_timeout()
-    }
-    async fn clean(&self, system: &str, text: &str) -> anyhow::Result<String> {
-        self.0.clean(system, text).await.map(|t| finish_sentence_from(&t, strip_transcript_tags(text)))
-    }
-}
-
 fn provider() -> Box<dyn CleanupProvider> {
-    let p = backend();
-    if std::env::var("BENCH_PUNCT_FIX").is_ok_and(|v| v == "1") { Box::new(Punctuated(p)) } else { p }
-}
-
-fn backend() -> Box<dyn CleanupProvider> {
     let env = |k: &str| std::env::var(k).ok();
     match env("BENCH_BACKEND").as_deref() {
         Some("openai") => Box::new(OpenAiProvider {
@@ -64,13 +45,14 @@ fn backend() -> Box<dyn CleanupProvider> {
 async fn spike_cases_pass_through_pipeline() {
     let cases: Vec<Case> = serde_json::from_str(include_str!("fixtures/spike_cases.json")).unwrap();
     let dict = common::dict();
+    let (_, profile) = common::profile();
     let provider = provider();
     // Warm-up so the first case's time excludes model loading.
     provider.clean("Fix punctuation.", "hello").await.expect("warm-up call failed");
     let (mut failures, mut punct, mut ms) = (Vec::new(), 0, Vec::new());
     for (i, c) in cases.iter().enumerate() {
         let t = Instant::now();
-        let out = clean(&c.raw, &dict, Language::Auto, provider.as_ref()).await;
+        let out = clean(&c.raw, &dict, Language::Auto, profile, provider.as_ref()).await;
         ms.push(t.elapsed().as_millis());
         let low = out.text.to_lowercase();
         let words: Vec<String> =
@@ -101,5 +83,7 @@ async fn spike_cases_pass_through_pipeline() {
     ms.sort();
     println!("SUMMARY pass {}/{n} punct {punct}/{n} median {} ms max {} ms", n - failures.len(), ms[n / 2], ms[n - 1]);
     assert!(failures.is_empty(), "{} of {n} failed:\n{}", failures.len(), failures.join("\n"));
-    assert!(punct >= n - 1, "only {punct} of {n} outputs end in . ? or !");
+    if profile != Punctuation::Casual {
+        assert!(punct >= n - 1, "only {punct} of {n} outputs end in . ? or !");
+    }
 }

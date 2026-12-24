@@ -1,6 +1,16 @@
 #![allow(dead_code)]
 pub mod punct;
 use voozi_core::dictionary::Dictionary;
+use voozi_core::settings::Punctuation;
+
+pub const PROFILES: [(&str, Punctuation); 3] =
+    [("textbook", Punctuation::Textbook), ("natural", Punctuation::Natural), ("casual", Punctuation::Casual)];
+
+/// The profile a live benchmark runs under: BENCH_PROFILE, default natural.
+pub fn profile() -> (&'static str, Punctuation) {
+    let name = std::env::var("BENCH_PROFILE").unwrap_or_else(|_| "natural".into());
+    *PROFILES.iter().find(|(n, _)| *n == name).unwrap_or_else(|| panic!("unknown BENCH_PROFILE {name}"))
+}
 
 /// The spike's dictionary, shared by the swap, pipeline, and spike tests.
 pub fn dict() -> Dictionary {

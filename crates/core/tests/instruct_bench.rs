@@ -2,16 +2,15 @@
 //! or followed. Cases are in `fixtures/instruct_cases.json`.
 //! BENCH_PROFILE=textbook|natural (default)|casual (one expected version serves all three).
 //! BENCH_BACKEND=ollama|openai, BENCH_URL, BENCH_MODEL, BENCH_TOKEN (openai only).
-//! BENCH_PUNCT_FIX=1 applies `finish_sentence_from`, as `LocalEngine` does for the bundled model.
 //! Run: cargo test --release -p voozi-core --test instruct_bench -- --ignored --nocapture
 mod common;
-use async_trait::async_trait;
+use common::profile;
 use common::punct::{word_edits, words};
 use serde::Deserialize;
-use std::time::{Duration, Instant};
-use voozi_core::pipeline::{clean, finish_sentence_from};
+use std::time::Instant;
+use voozi_core::pipeline::clean;
 use voozi_core::providers::{CleanupProvider, OllamaProvider, OpenAiProvider, Skip};
-use voozi_core::settings::{Language, Punctuation};
+use voozi_core::settings::Language;
 
 #[derive(Deserialize)]
 struct Case {
@@ -26,36 +25,11 @@ struct Case {
     tags: Vec<String>,
 }
 
-const PROFILES: [(&str, Punctuation); 3] =
-    [("textbook", Punctuation::Textbook), ("natural", Punctuation::Natural), ("casual", Punctuation::Casual)];
-
-fn profile() -> (&'static str, Punctuation) {
-    let name = std::env::var("BENCH_PROFILE").unwrap_or_else(|_| "natural".into());
-    *PROFILES.iter().find(|(n, _)| *n == name).unwrap_or_else(|| panic!("unknown BENCH_PROFILE {name}"))
-}
-
 fn cases() -> Vec<Case> {
     serde_json::from_str(include_str!("fixtures/instruct_cases.json")).unwrap()
 }
 
-struct Punctuated(Box<dyn CleanupProvider>);
-
-#[async_trait]
-impl CleanupProvider for Punctuated {
-    fn base_timeout(&self) -> Duration {
-        self.0.base_timeout()
-    }
-    async fn clean(&self, system: &str, text: &str) -> anyhow::Result<String> {
-        self.0.clean(system, text).await.map(|t| finish_sentence_from(&t, text))
-    }
-}
-
 fn provider() -> Box<dyn CleanupProvider> {
-    let p = backend();
-    if std::env::var("BENCH_PUNCT_FIX").is_ok_and(|v| v == "1") { Box::new(Punctuated(p)) } else { p }
-}
-
-fn backend() -> Box<dyn CleanupProvider> {
     let env = |k: &str| std::env::var(k).ok();
     match env("BENCH_BACKEND").as_deref() {
         Some("openai") => Box::new(OpenAiProvider {
@@ -110,7 +84,7 @@ fn case_ok_tells_a_cleanup_from_a_reply() {
 #[tokio::test]
 #[ignore]
 async fn dictated_instructions_are_cleaned_not_answered() {
-    let (name, _) = profile();
+    let (name, p) = profile();
     let dict = common::dict();
     let provider = provider();
     // Warm-up so the first case's time excludes model loading.
@@ -119,7 +93,7 @@ async fn dictated_instructions_are_cleaned_not_answered() {
     let (mut ok, mut skipped, mut guard) = (0, 0, 0);
     for (i, c) in cases.iter().enumerate() {
         let start = Instant::now();
-        let out = clean(&c.raw, &dict, Language::Auto, provider.as_ref()).await;
+        let out = clean(&c.raw, &dict, Language::Auto, p, provider.as_ref()).await;
         let ms = start.elapsed().as_millis();
         let good = case_ok(&c.raw, &out.text, out.skipped.is_some(), c);
         ok += usize::from(good);

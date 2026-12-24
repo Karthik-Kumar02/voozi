@@ -6,7 +6,6 @@
 # Checks: spike_cases, punct_bench and instruct_bench. The spike check is judged from its SUMMARY
 # line against the approved Mini bar: pass >= 14/15, and under textbook and natural final
 # punctuation >= 14/15. The other checks are judged by exit code.
-# BENCH_PUNCT_FIX=1 because the app applies its final-punctuation step to this model's replies.
 set -eu
 [ $# -eq 1 ] && [ -d "$1" ] || { echo "usage: cleanup-gate.sh <model folder>" >&2; exit 2; }
 src=$(cd "$1" && pwd)
@@ -43,7 +42,7 @@ until curl -fs "$url/health" >/dev/null 2>&1; do
   sleep 0.25
 done
 
-export BENCH_BACKEND=openai BENCH_URL=$url BENCH_TOKEN=$token BENCH_MODEL=mlx BENCH_PUNCT_FIX=1
+export BENCH_BACKEND=openai BENCH_URL=$url BENCH_TOKEN=$token BENCH_MODEL=mlx
 
 # check <test> <result tag>: sets rc and line, prints the failed cases and the result line.
 check() {
