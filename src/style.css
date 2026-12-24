@@ -141,6 +141,7 @@ h2.grp { margin: 20px 4px 6px; font: 600 11px/1.4 -apple-system, BlinkMacSystemF
 .banner .status { margin: 10px 0 0; }
 .r > span:first-child small { display: block; max-width: 220px; color: var(--muted); font-size: 11.5px; }
 .r select { width: 250px; margin: 0; }
+#punct [data-app] select, #punct form select { width: 120px; }
 .r .inline { display: flex; gap: 6px; }
 .r .inline input { width: 180px; }
 #dl:not(:empty) { padding: 10px 14px; }

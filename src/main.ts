@@ -221,9 +221,10 @@ async function renderPunctuation(box: HTMLElement, save: (patch: Patch) => Promi
   // Queued behind any pending save, so the list never shows a rule that is on its way out.
   const [s, history] = await queued(() => Promise.all([invoke<Settings>("get_settings"), invoke<HistoryItem[]>("list_history")]));
   const rules = s.punctuation_apps;
+  const short = PROFILES.map(([p, label]): [Profile, string] => [p, label.split(" ")[0]]); // the default row explains the styles
   const newStyle = (d: Profile): Profile => (d === "casual" ? "natural" : "casual");
   const row = ([name, profile]: [string, Profile]) =>
-    `<div class="r" data-app="${esc(name)}"><span class="grow">${esc(name)}</span><select aria-label="Style for ${esc(name)}">${options(PROFILES, profile)}</select><button aria-label="Remove rule for ${esc(name)}">Remove</button></div>`;
+    `<div class="r" data-app="${esc(name)}"><span class="grow">${esc(name)}</span><select aria-label="Style for ${esc(name)}">${options(short, profile)}</select><button aria-label="Remove rule for ${esc(name)}">Remove</button></div>`;
   box.innerHTML = `
     <h2 class="grp">Punctuation</h2>
     <div class="card">
@@ -235,7 +236,7 @@ async function renderPunctuation(box: HTMLElement, save: (patch: Patch) => Promi
       <form class="r">
         <input class="grow" id="punct-app" list="punct-recent" placeholder="App name" aria-label="App name" autocomplete="off" spellcheck="false">
         <datalist id="punct-recent">${recentApps(history, rules).map((a) => `<option value="${esc(a)}"></option>`).join("")}</datalist>
-        <select id="punct-new" aria-label="Style for the new rule">${options(PROFILES, newStyle(s.punctuation))}</select>
+        <select id="punct-new" aria-label="Style for the new rule">${options(short, newStyle(s.punctuation))}</select>
         <button>Add app</button>
       </form>
     </div>
@@ -257,7 +258,8 @@ async function renderPunctuation(box: HTMLElement, save: (patch: Patch) => Promi
       const gone = collapse(el);
       await save((cur) => ({ punctuation_apps: removeRule(cur.punctuation_apps, name) }));
       await gone;
-      renderPunctuation(box, save);
+      await renderPunctuation(box, save);
+      box.querySelector<HTMLInputElement>("#punct-app")!.focus({ preventScroll: true });
     });
   });
   box.querySelector("form")!.addEventListener("submit", async (ev) => {
