@@ -32,5 +32,5 @@ VOOZI_ENGINE_TOKEN=<64 hex chars> voozi-engine --model <model dir> --port <n> --
 - mlx-swift-lm 3.x does not load tokenizers itself; `TransformersLoader` in `main.swift` bridges
   swift-transformers' `AutoTokenizer` (no macros, so no macro trust prompt in CI).
 - The KV cache of the previous prompt is kept and rewound to the shared prefix, so only the part after the
-  system prompt is prefilled. This saves about 160 ms per request with E4B on an M5. If the cache cannot be
+  system prompt is prefilled. This saves about 160 ms per request with a 4B model on an M5. If the cache cannot be
   rewound exactly (sliding-window layers past their window), the whole prompt is prefilled.
