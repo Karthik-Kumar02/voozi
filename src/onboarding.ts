@@ -212,7 +212,18 @@ const download: Step = async (card, next) => {
   const s = await invoke<Settings>("get_settings");
   if (s.provider !== "local" || s.local_engine !== "bundled") return whisper(card, next);
   card.innerHTML = `<h2>Download</h2><p>Checking for models...</p>`;
-  const m = await invoke<ModelsStatus>("models_status");
+  let m: ModelsStatus;
+  try {
+    m = await invoke<ModelsStatus>("models_status");
+  } catch (e) {
+    card.innerHTML = `
+      <h2>Download</h2>
+      <p class="status bad">${esc(String(e))} <button id="again">Try again</button></p>
+      <button class="link" id="later">Not now</button>`;
+    card.querySelector("#again")!.addEventListener("click", () => download(card, next));
+    card.querySelector("#later")!.addEventListener("click", next);
+    return;
+  }
   if (!m.bytes_needed) {
     // The engine started before this check copied a cached model in, so it may be on a backup.
     if ((await invoke<{ state: string }>("engine_status")).state !== "builtin") invoke("retry_engine");
@@ -230,12 +241,16 @@ const download: Step = async (card, next) => {
     <p>${m.speech_ready ? "Voozi has a new cleanup model, Voozi Mini. It runs on this computer" : "Voozi needs two models to work offline"} (${gb(m.bytes_needed)} GB, one time).</p>
     <button class="primary" id="dl">Download</button>
     <p class="status" id="st"></p>
+    ${m.speech_ready ? `<button class="link" id="later">Not now</button>` : ""}
     <button class="link" id="adv">Advanced: use Ollama or a cloud engine</button>`;
+  const later = card.querySelector<HTMLButtonElement>("#later"); // dictation works without the cleanup model; Settings offers it too
+  later?.addEventListener("click", next);
   const dl = card.querySelector<HTMLButtonElement>("#dl")!;
   const adv = card.querySelector<HTMLButtonElement>("#adv")!;
   const st = card.querySelector<HTMLElement>("#st")!;
   const run = async () => {
     dl.hidden = adv.hidden = true;
+    if (later) later.hidden = true;
     st.className = "status";
     st.textContent = "";
     const stop = await progressBar(card, "all");
@@ -246,6 +261,7 @@ const download: Step = async (card, next) => {
     } catch (e) {
       stop();
       adv.hidden = false;
+      if (later) later.hidden = false;
       st.className = "status bad";
       st.innerHTML = `${esc(String(e))} <button id="again">Try again</button>`;
       st.querySelector("#again")!.addEventListener("click", run);

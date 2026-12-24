@@ -171,21 +171,26 @@ fn dir_bytes(dir: &Path) -> u64 {
     })
 }
 
-/// Deletes the Gemma model folders Voozi used before Voozi Mini and returns the bytes freed.
-/// Only real folders directly in `models_dir` with those names go: `file_type` does not follow
-/// links, and `remove_dir_all` removes a link inside a folder, never its target.
+/// Every cleanup model folder Voozi downloaded before Voozi Mini.
+const OLD_MODELS: [&str; 5] =
+    ["mlx-gemma4-e2b", "mlx-gemma4-e4b-4bit", "mlx-gemma4-e4b-5bit", "gguf-gemma4-e2b-qat", "gguf-gemma4-e4b-qat"];
+
+/// Deletes the `OLD_MODELS` folders and returns the bytes freed. Links are never followed: a linked
+/// `models_dir` may be shared with other apps, and `remove_dir_all` removes a link, not its target.
 pub fn remove_old_models(models_dir: &Path) -> u64 {
+    let real_dir = |p: &Path| fs::symlink_metadata(p).is_ok_and(|m| m.is_dir());
+    if !real_dir(models_dir) {
+        return 0;
+    }
     let mut freed = 0;
-    for e in fs::read_dir(models_dir).into_iter().flatten().flatten() {
-        let name = e.file_name();
-        let old = name.to_str().is_some_and(|n| n.starts_with("mlx-gemma4-") || n.starts_with("gguf-gemma4-"));
-        if !old || !e.file_type().is_ok_and(|t| t.is_dir()) {
+    for dir in OLD_MODELS.map(|id| models_dir.join(id)) {
+        if !real_dir(&dir) {
             continue;
         }
-        let bytes = dir_bytes(&e.path());
-        match fs::remove_dir_all(e.path()) {
+        let bytes = dir_bytes(&dir);
+        match fs::remove_dir_all(&dir) {
             Ok(()) => freed += bytes,
-            Err(err) => eprintln!("old model {} not removed: {err}", e.path().display()),
+            Err(err) => eprintln!("old model {} not removed: {err}", dir.display()),
         }
     }
     freed

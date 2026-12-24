@@ -111,6 +111,11 @@ pub fn hide_main(app: &AppHandle) {
     let _ = app.set_activation_policy(tauri::ActivationPolicy::Accessory);
 }
 
+/// Deletes the old models only once Voozi Mini itself has answered; until then they stay on disk.
+fn free_old_models(status: EngineStatus, models: &Path) -> u64 {
+    if status == EngineStatus::Builtin { remove_old_models(models) } else { 0 }
+}
+
 fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     let data_dir = app.path().app_data_dir()?;
     // First thing, before anything creates files in the new folder: bring Voozi's data over.
@@ -180,16 +185,14 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         match (provider, engine) {
             (ProviderKind::Local, LocalEngineKind::Bundled) => {
                 l.ensure().await;
-                // Only once Voozi Mini itself has answered: until then the old models stay on disk.
-                if l.status() == EngineStatus::Builtin {
-                    tauri::async_runtime::spawn_blocking(move || {
-                        let freed = remove_old_models(&models);
-                        if freed > 0 {
-                            let message = format!("Freed {:.1} GB of old models", freed as f64 / 1e9);
-                            notify("overlay-state", serde_json::json!({ "state": "notice", "message": message }));
-                        }
-                    });
-                }
+                let status = l.status();
+                tauri::async_runtime::spawn_blocking(move || {
+                    let freed = free_old_models(status, &models);
+                    if freed > 0 {
+                        let message = format!("Freed {:.1} GB of old models", freed as f64 / 1e9);
+                        notify("overlay-state", serde_json::json!({ "state": "notice", "message": message }));
+                    }
+                });
             }
             (ProviderKind::Local, LocalEngineKind::Ollama) => {
                 let _ = warm_up(&OllamaProvider::default()).await;
@@ -356,6 +359,21 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn old_models_go_only_when_voozi_mini_runs() {
+        let tmp = tempfile::tempdir().unwrap();
+        let old = tmp.path().join("mlx-gemma4-e2b");
+        std::fs::create_dir(&old).unwrap();
+        std::fs::write(old.join("a"), [0u8; 10]).unwrap();
+        let reason = String::new();
+        for s in [EngineStatus::Starting, EngineStatus::Backup { reason: reason.clone() }, EngineStatus::Paused { reason }] {
+            assert_eq!(free_old_models(s, tmp.path()), 0);
+            assert!(old.exists());
+        }
+        assert_eq!(free_old_models(EngineStatus::Builtin, tmp.path()), 10);
+        assert!(!old.exists());
+    }
 
     #[test]
     fn overlay_goes_bottom_center_of_monitor_under_cursor() {

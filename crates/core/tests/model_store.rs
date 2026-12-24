@@ -223,16 +223,23 @@ fn old_gemma_folders_go_and_nothing_else() {
     };
     put(models.join("mlx-gemma4-e2b/a"));
     put(models.join("gguf-gemma4-e2b-qat/sub/b"));
-    let keep = [models.join("mlx-voozi-mini-1/c"), models.join("ggml-large-v3-turbo-q8_0.bin"), models.join("mlx-gemma4-notes.txt"), outside.join("d")];
+    let keep = [models.join("mlx-voozi-mini-1/c"), models.join("ggml-large-v3-turbo-q8_0.bin"), models.join("mlx-gemma4-my-finetune/e"), outside.join("d")];
     keep.iter().cloned().for_each(put);
     // A linked folder, and a link inside a folder that does go: neither target is touched.
-    std::os::unix::fs::symlink(&outside, models.join("mlx-gemma4-link")).unwrap();
+    std::os::unix::fs::symlink(&outside, models.join("mlx-gemma4-e4b-5bit")).unwrap();
     std::os::unix::fs::symlink(&outside, models.join("mlx-gemma4-e2b/link")).unwrap();
 
     assert_eq!(remove_old_models(&models), 20);
     assert!(!models.join("mlx-gemma4-e2b").exists() && !models.join("gguf-gemma4-e2b-qat").exists());
     assert!(keep.iter().all(|p| p.exists()));
-    assert!(models.join("mlx-gemma4-link").is_symlink());
+    assert!(models.join("mlx-gemma4-e4b-5bit").is_symlink());
     assert_eq!(remove_old_models(&models), 0);
     assert_eq!(remove_old_models(&tmp.path().join("none")), 0);
+
+    // A linked models folder may be shared with other apps: nothing in it goes.
+    let shared = tmp.path().join("shared/mlx-gemma4-e2b/a");
+    put(shared.clone());
+    std::os::unix::fs::symlink(tmp.path().join("shared"), tmp.path().join("linked")).unwrap();
+    assert_eq!(remove_old_models(&tmp.path().join("linked")), 0);
+    assert!(shared.exists());
 }
