@@ -9,6 +9,7 @@ use accessibility_sys::{
 };
 use std::collections::HashSet;
 use std::sync::Mutex;
+use voozi_core::settings::plain_app_name;
 use core_foundation::base::{CFHash, CFType, CFTypeRef, TCFType};
 use core_foundation::boolean::CFBoolean;
 use core_foundation::dictionary::CFDictionary;
@@ -123,7 +124,7 @@ impl Platform for MacPlatform {
 
     fn frontmost_app(&self) -> Option<String> {
         let ws = objc2_app_kit::NSWorkspace::sharedWorkspace();
-        ws.frontmostApplication()?.localizedName().map(|n| n.to_string())
+        ws.frontmostApplication()?.localizedName().map(|n| plain_app_name(&n.to_string()))
     }
 
     fn snapshot_clipboard(&self) -> ClipboardSnapshot {

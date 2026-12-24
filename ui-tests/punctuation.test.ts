@@ -39,3 +39,9 @@ test("two quick changes both land, and a failed one does not block the next", as
   await Promise.all([assert.rejects(failed), save((r) => removeRule(r, "Slack")), save((r) => addRule(r, "Mail", "textbook"))]);
   assert.deepEqual(stored, { Messages: "casual", Mail: "textbook" });
 });
+
+test("invisible direction marks do not make two apps of one", () => {
+  const items = [{ app: "\u200eWhatsApp" }, { app: "\u2067Mail\u2069" }, { app: "Mail" }];
+  assert.deepEqual(recentApps(items, { WhatsApp: "casual" }), ["Mail"]);
+  assert.deepEqual(addRule({ WhatsApp: "casual" }, "\u200ewhatsapp", "textbook"), { whatsapp: "textbook" });
+});

@@ -1,6 +1,6 @@
 use voozi_core::dictionary::Dictionary;
 use voozi_core::history::{History, HistoryItem};
-use voozi_core::settings::{Language, LocalEngineKind, ProviderKind, Punctuation, Settings, punctuation_presets};
+use voozi_core::settings::{Language, LocalEngineKind, ProviderKind, Punctuation, Settings, plain_app_name, punctuation_presets};
 use voozi_core::store;
 
 fn item(at_ms: i64) -> HistoryItem {
@@ -355,4 +355,32 @@ fn emptied_app_rules_stay_empty() {
     let back: Settings = serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
     assert!(back.punctuation_apps.is_empty());
     assert_eq!(back, s);
+}
+
+#[test]
+fn app_names_match_despite_invisible_direction_marks() {
+    // macOS reports WhatsApp's name with a leading U+200E.
+    let mut s = Settings::default();
+    assert_eq!(s.punctuation_for(Some("\u{200e}WhatsApp")), Punctuation::Casual);
+    // A rule pasted with marks matches the clean name too.
+    s.punctuation_apps.insert("\u{2067}Mail\u{2069}".into(), Punctuation::Textbook);
+    assert_eq!(s.punctuation_for(Some("mail")), Punctuation::Textbook);
+    let marks = "\u{200e}\u{200f}\u{202a}\u{202b}\u{202c}\u{202d}\u{202e}\u{2066}\u{2067}\u{2068}\u{2069}";
+    assert_eq!(plain_app_name(&format!("{marks}Notes{marks}")), "Notes");
+}
+
+#[test]
+fn unknown_style_reads_as_default_and_keeps_the_rest() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("settings.json");
+    let mut v = serde_json::to_value(Settings::default()).unwrap();
+    v["hotkey"] = "RightAlt".into();
+    v["punctuation"] = "formal".into();
+    v["punctuation_apps"] = serde_json::json!({"Mail": "shouty", "Slack": "casual"});
+    std::fs::write(&path, v.to_string()).unwrap();
+    let s: Settings = store::load(&path).unwrap();
+    assert_eq!(s.hotkey, "RightAlt");
+    assert_eq!(s.punctuation, Punctuation::Natural);
+    assert_eq!(s.punctuation_apps["Mail"], Punctuation::Natural);
+    assert_eq!(s.punctuation_apps["Slack"], Punctuation::Casual);
 }

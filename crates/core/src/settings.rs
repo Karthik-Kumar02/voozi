@@ -36,12 +36,29 @@ pub enum Speed {
 
 /// How strict cleanup is about punctuation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[serde(rename_all = "snake_case", from = "String")]
 pub enum Punctuation {
     Textbook,
     #[default]
     Natural,
     Casual,
+}
+
+/// An unknown style (a hand edit, a newer version's) reads as the default, never failing the file.
+impl From<String> for Punctuation {
+    fn from(s: String) -> Self {
+        match s.as_str() {
+            "textbook" => Punctuation::Textbook,
+            "casual" => Punctuation::Casual,
+            _ => Punctuation::default(),
+        }
+    }
+}
+
+/// An app's name without the invisible direction marks macOS puts in some (WhatsApp's starts with
+/// U+200E), so it matches what a person types.
+pub fn plain_app_name(name: &str) -> String {
+    name.chars().filter(|c| !matches!(c, '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}')).collect()
 }
 
 /// Chat apps start on Casual.
@@ -106,8 +123,9 @@ impl Settings {
 
     /// The profile for the app being typed into; no rule or no app means the default.
     pub fn punctuation_for(&self, app: Option<&str>) -> Punctuation {
-        app.map(|a| a.trim().to_lowercase())
-            .and_then(|a| self.punctuation_apps.iter().find(|(name, _)| name.to_lowercase() == a))
+        let key = |name: &str| plain_app_name(name).trim().to_lowercase();
+        app.map(key)
+            .and_then(|a| self.punctuation_apps.iter().find(|(name, _)| key(name) == a))
             .map_or(self.punctuation, |(_, p)| *p)
     }
 }
