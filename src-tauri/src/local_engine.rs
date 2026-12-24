@@ -8,7 +8,7 @@ use serde::Serialize;
 use voozi_core::model_store::model_dir;
 use voozi_core::models::ModelSpec;
 use voozi_core::pipeline::{finish_sentence_from, warm_up};
-use voozi_core::prompt::system_prompt;
+use voozi_core::prompt::{strip_transcript_tags, system_prompt};
 use voozi_core::providers::{CleanupProvider, OllamaProvider, OpenAiProvider};
 use voozi_core::settings::Language;
 use voozi_core::setup::{OllamaStatus, ollama_status};
@@ -420,7 +420,7 @@ impl CleanupProvider for LocalEngine {
                         let _ = tokio::spawn(async move { me.restart().await }).await;
                     }
                 }
-                r => return r.map(|t| if punctuate { finish_sentence_from(&t, text) } else { t }),
+                r => return r.map(|t| if punctuate { finish_sentence_from(&t, strip_transcript_tags(text)) } else { t }),
             }
         }
     }

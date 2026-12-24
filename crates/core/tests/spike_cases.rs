@@ -7,6 +7,7 @@ mod common;
 use serde::Deserialize;
 use async_trait::async_trait;
 use voozi_core::pipeline::{clean, finish_sentence_from};
+use voozi_core::prompt::strip_transcript_tags;
 use voozi_core::providers::{CleanupProvider, OllamaProvider, OpenAiProvider};
 use voozi_core::settings::Language;
 use std::time::{Duration, Instant};
@@ -30,7 +31,7 @@ impl CleanupProvider for Punctuated {
         self.0.base_timeout()
     }
     async fn clean(&self, system: &str, text: &str) -> anyhow::Result<String> {
-        self.0.clean(system, text).await.map(|t| finish_sentence_from(&t, text))
+        self.0.clean(system, text).await.map(|t| finish_sentence_from(&t, strip_transcript_tags(text)))
     }
 }
 

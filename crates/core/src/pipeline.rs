@@ -1,7 +1,7 @@
 //! Cleanup pipeline: layer 1 hints to the model, then layer 2 exact swaps.
 //! Any provider failure falls back to the raw transcript (spec s6).
 use crate::dictionary::Dictionary;
-use crate::prompt::system_prompt;
+use crate::prompt::{strip_transcript_tags, system_prompt, user_message};
 use crate::providers::{CleanupProvider, OllamaProvider, Skip};
 use crate::settings::{Language, Punctuation};
 use crate::swaps::{apply_heard_swaps, apply_swaps};
@@ -31,9 +31,12 @@ pub async fn clean(raw: &str, dict: &Dictionary, lang: Language, provider: &dyn 
     let (pre, mut used_words) = apply_heard_swaps(raw.trim(), dict);
     let system = system_prompt(lang, &dict.hints(200));
     let limit = timeout_for(provider.base_timeout(), &pre);
-    let (model, skipped) = match tokio::time::timeout(limit, provider.clean(&system, &pre)).await {
-        Ok(Ok(s)) if !s.trim().is_empty() => (Some(s), None),
-        Ok(Ok(_)) => (None, Some(Skip::EngineError)),
+    let (model, skipped) = match tokio::time::timeout(limit, provider.clean(&system, &user_message(&pre))).await {
+        Ok(Ok(s)) => match strip_transcript_tags(&s) {
+            "" => (None, Some(Skip::EngineError)),
+            t if looks_like_reply(&pre, t) => (None, Some(Skip::Replied)),
+            t => (Some(t.to_string()), None),
+        },
         Ok(Err(e)) => (None, Some(e.downcast_ref::<Skip>().copied().unwrap_or(Skip::EngineError))),
         Err(_) => (None, Some(Skip::TooSlow)),
     };
