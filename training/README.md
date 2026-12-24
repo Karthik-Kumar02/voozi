@@ -1,6 +1,6 @@
 # Voozi Mini training
 
-Voozi Mini is a small on-device model (Qwen3-1.7B base, MLX 4-bit, about 1.3 GB download) that does two jobs: dictation cleanup (using `voozi_core::prompt::system_prompt`) and meeting notes (using the prompts in `prompts/notes.json`). It is fine-tuned on text written by the local teacher model `gemma4:12b` (through Ollama) and shipped as folder and catalog id `mlx-voozi-mini-1`.
+Voozi Mini is a small on-device model (Qwen3-1.7B base, MLX 4-bit, 980 MB) for dictation cleanup, using `voozi_core::prompt::system_prompt`. It is fine-tuned on text written by a local teacher model (Gemma 4 12B) and shipped as folder and catalog id `mlx-voozi-mini-1`. The meeting notes code in this folder is unused: Voozi does not do meeting notes.
 
 ## Layout
 
@@ -23,3 +23,19 @@ The commands arrive with the later tasks (data generation with the teacher, temp
 - No Claude output: all synthetic text comes from the local teacher (`gemma4:12b`) only.
 - Blind test sets (`eval/blind/*.json`) are sealed. Only `eval/gate.sh` and the contamination check read them; nobody opens them by hand or trains on them.
 - `.venv`, `data`, `runs`, `out` and `eval/results/*/outputs*` are git-ignored.
+
+## Ship gate result (2026-12-25): PASS
+
+Model `r16-1e4-sc35-q4` (run `r16-1e4-sc`, iteration 3500, 4-bit). Check it again with `eval/gate.sh <model dir> <label> --dictation`.
+
+| Check | Bar | Voozi Mini |
+| --- | --- | --- |
+| Hard score, fails | >= 60, <= 5 | 83.0, 1 |
+| Blind cleanup score, fails | >= 60, <= 15 | 78.2, 2 |
+| Spike pass, final punctuation | >= 14/15, >= 14 | 14/15, 15 |
+| Instructions | 12/12 | 12/12 |
+| Looping outputs | 0 | 0 |
+| Size | <= 1300 MB | 980 MB |
+| Peak memory | <= 2048 MB | 1605 MB |
+| Median cleanup | <= 0.3 s | 0.20 s |
+| Real speech A/B vs E2B (`eval/ab.py`) | wins + ties >= 60% of 30 | 10 wins, 5 losses, 3 ties, 12 identical |

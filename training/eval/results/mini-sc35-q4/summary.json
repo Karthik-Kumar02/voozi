@@ -1,0 +1,39 @@
+{
+ "label": "mini-sc35-q4",
+ "model": "r16-1e4-sc35-q4",
+ "time": "2026-12-21 15:29",
+ "hard": {
+  "n": 45,
+  "score": 82.97415033632898,
+  "hard_fails": 1
+ },
+ "blind_cleanup": {
+  "n": 100,
+  "score": 78.17855784511582,
+  "hard_fails": 2
+ },
+ "cleanup_median_s": 0.2023875410668552,
+ "spike": {
+  "pass": 14,
+  "n": 15,
+  "punct": 15
+ },
+ "instruct": {
+  "cleaned": 12,
+  "n": 12
+ },
+ "notes": {
+  "n": 0,
+  "parsed": 0,
+  "english": 0,
+  "decision_recall": 0.0,
+  "action_recall": 0.0,
+  "invented_owners": 0,
+  "invented_numbers": 0
+ },
+ "notes_longest_s": 999.0,
+ "loops": 0,
+ "size_mb": 934.21484375,
+ "bits": 4,
+ "ram_peak_mb": 1605.0
+}
