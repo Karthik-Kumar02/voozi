@@ -10,7 +10,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-/// The bundled engine in use; the Speed switch swaps in a new one once it has started.
+/// The bundled engine in use; the switch from Ollama swaps in a new one once it has started.
 pub type EngineSlot = Arc<Mutex<Arc<LocalEngine>>>;
 
 pub struct SwitchProvider {

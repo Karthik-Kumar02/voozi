@@ -159,3 +159,39 @@ pub fn locate(
         .sum();
     Ok(ModelState::Missing { bytes_needed })
 }
+
+/// Total size of the regular files under `dir`; links are not followed.
+fn dir_bytes(dir: &Path) -> u64 {
+    fs::read_dir(dir).into_iter().flatten().flatten().fold(0, |sum, e| {
+        sum + match e.metadata() {
+            Ok(m) if m.is_dir() => dir_bytes(&e.path()),
+            Ok(m) if m.is_file() => m.len(),
+            _ => 0,
+        }
+    })
+}
+
+/// Every cleanup model folder Voozi downloaded before Voozi Mini.
+const OLD_MODELS: [&str; 5] =
+    ["mlx-gemma4-e2b", "mlx-gemma4-e4b-4bit", "mlx-gemma4-e4b-5bit", "gguf-gemma4-e2b-qat", "gguf-gemma4-e4b-qat"];
+
+/// Deletes the `OLD_MODELS` folders and returns the bytes freed. Links are never followed: a linked
+/// `models_dir` may be shared with other apps, and `remove_dir_all` removes a link, not its target.
+pub fn remove_old_models(models_dir: &Path) -> u64 {
+    let real_dir = |p: &Path| fs::symlink_metadata(p).is_ok_and(|m| m.is_dir());
+    if !real_dir(models_dir) {
+        return 0;
+    }
+    let mut freed = 0;
+    for dir in OLD_MODELS.map(|id| models_dir.join(id)) {
+        if !real_dir(&dir) {
+            continue;
+        }
+        let bytes = dir_bytes(&dir);
+        match fs::remove_dir_all(&dir) {
+            Ok(()) => freed += bytes,
+            Err(err) => eprintln!("old model {} not removed: {err}", dir.display()),
+        }
+    }
+    freed
+}

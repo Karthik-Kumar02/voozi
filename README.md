@@ -71,7 +71,7 @@ Everything runs on your own computer by default. No account, no subscription, no
 
 3. Open the `.dmg` and drag **Voozi** into **Applications**.
 4. Open Voozi. macOS does not ask for these permissions, so turn them on yourself: in **System Settings, Privacy & Security**, switch Voozi on under both **Device Control** and **Data Access**. Without them it cannot paste your words.
-5. Follow the setup in Voozi. One click downloads the speech and cleanup models (about 4 GB, one time).
+5. Follow the setup in Voozi. One click downloads the speech and cleanup models (about 1.9 GB, one time).
 
 Updating from 0.1.3 or earlier: macOS forgets these permissions once. If pasting stops, remove Voozi from **Device Control** and **Data Access** with the minus button, then add it again. Later updates keep them.
 
@@ -82,7 +82,7 @@ Voozi walks you through setup in a few minutes:
 1. **Welcome.** What Voozi does, and that it stays on your computer.
 2. **Microphone.** Allow access. Voozi listens only while you hold your key.
 3. **Typing into other apps.** Turn Voozi on under **Accessibility** (so it can type) and **Input Monitoring** (so it can see your key).
-4. **Download.** One click downloads the speech model and the built-in cleanup model (about 4 GB, one time). The download resumes if your connection drops. Models you already have in your Hugging Face cache are reused. Prefer Ollama, Gemini, or Claude Haiku? Choose **Advanced**.
+4. **Download.** One click downloads the speech model and the built-in cleanup model (about 1.9 GB, one time). The download resumes if your connection drops. Prefer Ollama, Gemini, or Claude Haiku? Choose **Advanced**.
 5. **Try it.** Pick your key and language, then hold the key and say hello.
 
 ## Using Voozi
@@ -101,11 +101,13 @@ Recordings shorter than 0.3 seconds are ignored, and recording stops on its own 
 
 | Engine | Cost | Privacy | Notes |
 | --- | --- | --- | --- |
-| Local (built in) | Free | Never leaves your computer | Default. About 3 GB of disk. **Fastest** on every computer; **Best** (more accurate, a little slower) in Settings with 16 GB of memory or more. Mac only: needs Apple Silicon and macOS 14 or later. |
+| Local (built in) | Free | Never leaves your computer | Default. Voozi Mini, about 1 GB of disk and under 2 GB of memory. Needs Apple Silicon and macOS 14 or later. |
 | Ollama (advanced) | Free | Never leaves your computer | Uses Ollama's `gemma4:e4b` (about 10 GB). For when you already use Ollama. |
 | Gemini free tier | Free | Transcript and dictionary words sent to Google | Can be slow or skip cleanup when busy. |
 | Gemini paid | Pay per use | Same as above | Faster and more reliable. |
 | Claude Haiku | Pay per use | Transcript and dictionary words sent to Anthropic | Fast and accurate. |
+
+**Voozi Mini** is [Qwen3-1.7B](https://huggingface.co/Qwen/Qwen3-1.7B) (Apache-2.0), fine-tuned by the Voozi project for dictation cleanup. [training/README.md](training/README.md) explains how to rebuild it. If you update from an older version, Voozi removes its old Gemma models once Voozi Mini is running.
 
 ## Privacy
 

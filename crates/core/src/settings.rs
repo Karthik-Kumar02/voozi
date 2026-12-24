@@ -48,7 +48,7 @@ pub struct Settings {
     /// Missing means a 0.1.5 upgrader, who keeps Ollama.
     #[serde(default = "upgrade_engine")]
     pub local_engine: LocalEngineKind,
-    /// `None` means the catalog default for this machine.
+    /// Read and ignored since 1.0.0 (one model); kept so older files and older versions still load.
     #[serde(default)]
     pub speed: Option<Speed>,
     #[serde(default)]

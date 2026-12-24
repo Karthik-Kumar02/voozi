@@ -138,6 +138,15 @@ fn v1_file_loads_as_ollama_upgrader() {
 }
 
 #[test]
+fn files_with_the_old_speed_setting_still_load() {
+    for speed in ["best", "fast"] {
+        let mut v = serde_json::to_value(Settings::default()).unwrap();
+        v["speed"] = speed.into();
+        assert!(serde_json::from_value::<Settings>(v).is_ok(), "{speed}");
+    }
+}
+
+#[test]
 fn mic_setting_round_trips_and_old_files_mean_default() {
     let s = Settings { mic: Some("MacBook Pro Microphone".into()), ..Settings::default() };
     let back: Settings = serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();

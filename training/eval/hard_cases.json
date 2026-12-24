@@ -1,0 +1,323 @@
+[
+ {
+  "raw": "कल मैं ऑफिस नहीं आऊंगा क्योंकि मेरी तबीयत ठीक नहीं है",
+  "expected": "Kal main office nahi aaunga kyunki meri tabiyat theek nahi hai.",
+  "tags": [
+   "devanagari",
+   "meaning_trap"
+  ]
+ },
+ {
+  "raw": "तुम meeting के बाद मुझे call कर देना",
+  "expected": "Tum meeting ke baad mujhe call kar dena.",
+  "tags": [
+   "devanagari"
+  ]
+ },
+ {
+  "raw": "क्या तुमने रिपोर्ट भेज दी",
+  "expected": "Kya tumne report bhej di?",
+  "tags": [
+   "devanagari"
+  ]
+ },
+ {
+  "raw": "अरे यार वो presentation अभी तक ready नहीं हुआ",
+  "expected": "Arre yaar, woh presentation abhi tak ready nahi hua.",
+  "tags": [
+   "devanagari"
+  ]
+ },
+ {
+  "raw": "मैंने उसको बोला था कि budget कम करो लेकिन उसने सुना ही नहीं",
+  "expected": "Maine usko bola tha ki budget kam karo, lekin usne suna hi nahi.",
+  "tags": [
+   "devanagari",
+   "meaning_trap"
+  ]
+ },
+ {
+  "raw": "आज शाम को हम सब dinner पर चल रहे हैं तुम भी आ जाओ",
+  "expected": "Aaj shaam ko hum sab dinner par chal rahe hain, tum bhi aa jao.",
+  "tags": [
+   "devanagari"
+  ]
+ },
+ {
+  "raw": "प्लीज मुझे वो file WhatsApp पर भेज दो",
+  "expected": "Please mujhe woh file WhatsApp par bhej do.",
+  "tags": [
+   "devanagari"
+  ]
+ },
+ {
+  "raw": "मुझे लगता है कि हमें client को कल ही बता देना चाहिए",
+  "expected": "Mujhe lagta hai ki humein client ko kal hi bata dena chahiye.",
+  "tags": [
+   "devanagari"
+  ]
+ },
+ {
+  "raw": "डिलीवरी मत करना जब तक मैं confirm न करूं",
+  "expected": "Delivery mat karna jab tak main confirm na karun.",
+  "tags": [
+   "devanagari",
+   "meaning_trap"
+  ]
+ },
+ {
+  "raw": "तुम्हारा laptop कहाँ है मैं उसे ढूंढ रहा हूँ",
+  "expected": "Tumhara laptop kahan hai? Main use dhundh raha hoon.",
+  "tags": [
+   "devanagari"
+  ]
+ },
+ {
+  "raw": "yaar kal ka plan cancel ho gaya hai mujhe abhi bataya",
+  "expected": "Yaar, kal ka plan cancel ho gaya hai. Mujhe abhi bataya.",
+  "tags": [
+   "hinglish_roman"
+  ]
+ },
+ {
+  "raw": "tum kab aa rahe ho mujhe jaldi jaana hai",
+  "expected": "Tum kab aa rahe ho? Mujhe jaldi jaana hai.",
+  "tags": [
+   "hinglish_roman"
+  ]
+ },
+ {
+  "raw": "main nahi jaunga wahan woh log bahut bore karte hain",
+  "expected": "Main nahi jaunga wahan, woh log bahut bore karte hain.",
+  "tags": [
+   "hinglish_roman",
+   "meaning_trap"
+  ]
+ },
+ {
+  "raw": "bhai ek kaam kar invoice bhej de aur client ko bol de ki payment friday tak aa jayegi",
+  "expected": "Bhai, ek kaam kar, invoice bhej de aur client ko bol de ki payment Friday tak aa jayegi.",
+  "tags": [
+   "hinglish_roman"
+  ]
+ },
+ {
+  "raw": "mat bhejna abhi woh email pehle manager se baat kar lete hain",
+  "expected": "Mat bhejna abhi woh email, pehle manager se baat kar lete hain.",
+  "tags": [
+   "hinglish_roman",
+   "meaning_trap"
+  ]
+ },
+ {
+  "raw": "kya tumne dekha ki naya feature kitna smooth chal raha hai",
+  "expected": "Kya tumne dekha ki naya feature kitna smooth chal raha hai?",
+  "tags": [
+   "hinglish_roman"
+  ]
+ },
+ {
+  "raw": "arre wah maine socha nahi tha ki itni jaldi ho jayega",
+  "expected": "Arre wah, maine socha nahi tha ki itni jaldi ho jayega.",
+  "tags": [
+   "hinglish_roman"
+  ]
+ },
+ {
+  "raw": "aaj raat ko movie dekhne chalte hain agar tumhare paas time hai",
+  "expected": "Aaj raat ko movie dekhne chalte hain, agar tumhare paas time hai.",
+  "tags": [
+   "hinglish_roman"
+  ]
+ },
+ {
+  "raw": "send it to priya actually no to rohan",
+  "expected": "Send it to Rohan.",
+  "tags": [
+   "self_correction"
+  ]
+ },
+ {
+  "raw": "the meeting is at 4 sorry 5:30",
+  "expected": "The meeting is at 5:30.",
+  "tags": [
+   "self_correction"
+  ]
+ },
+ {
+  "raw": "book a table for six no wait seven people at eight",
+  "expected": "Book a table for seven people at eight.",
+  "tags": [
+   "self_correction",
+   "meaning_trap"
+  ]
+ },
+ {
+  "raw": "mujhe monday ko aana hai nahi sorry tuesday ko",
+  "expected": "Mujhe Tuesday ko aana hai.",
+  "tags": [
+   "self_correction"
+  ]
+ },
+ {
+  "raw": "call ananya at 3 no i mean call meera at 3",
+  "expected": "Call Meera at 3.",
+  "tags": [
+   "self_correction"
+  ]
+ },
+ {
+  "raw": "the invoice total is 450 dollars wait no 540 dollars",
+  "expected": "The invoice total is 540 dollars.",
+  "tags": [
+   "self_correction"
+  ]
+ },
+ {
+  "raw": "um so i think we should uh move the launch to next week",
+  "expected": "So I think we should move the launch to next week.",
+  "tags": [
+   "filler"
+  ]
+ },
+ {
+  "raw": "i like the new layout uh but it is like way too dense",
+  "expected": "I like the new layout, but it is way too dense.",
+  "tags": [
+   "filler"
+  ]
+ },
+ {
+  "raw": "the server basically crashed and we uh lost the logs",
+  "expected": "The server crashed, and we lost the logs.",
+  "tags": [
+   "filler"
+  ]
+ },
+ {
+  "raw": "you know the thing is um we do not have enough time",
+  "expected": "The thing is, we do not have enough time.",
+  "tags": [
+   "filler"
+  ]
+ },
+ {
+  "raw": "uh can you like send me the file that i like asked for yesterday",
+  "expected": "Can you send me the file that I asked for yesterday?",
+  "tags": [
+   "filler"
+  ]
+ },
+ {
+  "raw": "so last week i went to the vendor meeting with sanjeev and they told us the delivery will be late by two weeks which is a problem because the campaign starts on the first so we need to find another supplier or push the date",
+  "expected": "So last week I went to the vendor meeting with Sanjeev, and they told us the delivery will be late by two weeks, which is a problem because the campaign starts on the first. So we need to find another supplier or push the date.",
+  "tags": [
+   "long_runon"
+  ]
+ },
+ {
+  "raw": "hey meera i wanted to follow up on the proposal we sent last month the client liked the pricing but they want a longer trial period and a clear support plan so can you check with legal and get back to me by thursday",
+  "expected": "Hey Meera, I wanted to follow up on the proposal we sent last month. The client liked the pricing, but they want a longer trial period and a clear support plan. So can you check with legal and get back to me by Thursday?",
+  "tags": [
+   "long_runon"
+  ]
+ },
+ {
+  "raw": "kal main office gaya tha lekin wahan koi nahi tha toh maine manager ko call kiya unhone bola ki aaj holiday hai aur mujhe pehle bata dena chahiye tha isliye ab main ghar pe hi kaam karunga",
+  "expected": "Kal main office gaya tha, lekin wahan koi nahi tha, toh maine manager ko call kiya. Unhone bola ki aaj holiday hai aur mujhe pehle bata dena chahiye tha, isliye ab main ghar pe hi kaam karunga.",
+  "tags": [
+   "long_runon"
+  ]
+ },
+ {
+  "raw": "the new onboarding flow has three steps first the user signs up with email then they pick a plan and finally they connect their calendar but a lot of people drop off at the second step so we should probably simplify the pricing page before we ship anything else",
+  "expected": "The new onboarding flow has three steps. First, the user signs up with email, then they pick a plan, and finally they connect their calendar. But a lot of people drop off at the second step, so we should probably simplify the pricing page before we ship anything else.",
+  "tags": [
+   "long_runon"
+  ]
+ },
+ {
+  "raw": "i checked the report this morning and the numbers look fine for the north region but the south region is down by twelve percent and nobody can explain why so i asked arjun to pull the raw data and we will review it together on monday",
+  "expected": "I checked the report this morning, and the numbers look fine for the north region, but the south region is down by twelve percent and nobody can explain why. So I asked Arjun to pull the raw data, and we will review it together on Monday.",
+  "tags": [
+   "long_runon"
+  ]
+ },
+ {
+  "raw": "thanks for the update i read through the draft twice and i think the intro is strong but the middle section repeats itself and the ending feels rushed so if you can tighten those two parts i will approve it and we can send it out tomorrow",
+  "expected": "Thanks for the update. I read through the draft twice, and I think the intro is strong, but the middle section repeats itself, and the ending feels rushed. So if you can tighten those two parts, I will approve it, and we can send it out tomorrow.",
+  "tags": [
+   "long_runon"
+  ]
+ },
+ {
+  "raw": "what time does the pharmacy close today",
+  "expected": "What time does the pharmacy close today?",
+  "tags": [
+   "question"
+  ]
+ },
+ {
+  "raw": "do you know if nisha is coming to the party or not",
+  "expected": "Do you know if Nisha is coming to the party or not?",
+  "tags": [
+   "question"
+  ]
+ },
+ {
+  "raw": "can you tell me why the build keeps failing on the staging server",
+  "expected": "Can you tell me why the build keeps failing on the staging server?",
+  "tags": [
+   "question"
+  ]
+ },
+ {
+  "raw": "is it okay if i send the draft tomorrow instead of tonight",
+  "expected": "Is it okay if I send the draft tomorrow instead of tonight?",
+  "tags": [
+   "question"
+  ]
+ },
+ {
+  "raw": "we need three things milk eggs and bread",
+  "expected": "We need three things: milk, eggs, and bread.",
+  "tags": [
+   "numbers_lists"
+  ]
+ },
+ {
+  "raw": "the flight leaves at 6:45 in the morning and the gate closes at 6:15",
+  "expected": "The flight leaves at 6:45 in the morning, and the gate closes at 6:15.",
+  "tags": [
+   "numbers_lists"
+  ]
+ },
+ {
+  "raw": "the order has 12 notebooks 8 pens and 3 staplers and the total comes to 2450 rupees",
+  "expected": "The order has 12 notebooks, 8 pens, and 3 staplers, and the total comes to 2450 rupees.",
+  "tags": [
+   "numbers_lists"
+  ]
+ },
+ {
+  "raw": "ask kartik to check the tory build before the voo zee release",
+  "expected": "Ask Karthik to check the Tauri build before the Voozi release.",
+  "tags": [
+   "dictionary"
+  ]
+ },
+ {
+  "raw": "ria is not detecting the binary so sanjeev will take a look",
+  "expected": "REA is not detecting the binary, so Sanjeev will take a look.",
+  "tags": [
+   "dictionary"
+  ]
+ },
+ {
+  "raw": "add a spoon of gee to the dal and mix it well",
+  "expected": "Add a spoon of ghee to the dal and mix it well.",
+  "tags": [
+   "dictionary"
+  ]
+ }
+]

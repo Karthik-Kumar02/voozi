@@ -1,0 +1,21 @@
+# Template for mlx_lm.lora. train.sh fills the __X__ values into a per-run copy (iters = 3 epochs).
+model: __MODEL__
+data: __DATA__
+adapter_path: __ADAPTER__
+train: true
+fine_tune_type: lora
+num_layers: -1
+mask_prompt: true
+max_seq_length: 4096
+grad_checkpoint: true
+batch_size: __BATCH__
+grad_accumulation_steps: 2
+iters: __ITERS__
+seed: 7
+steps_per_eval: 200
+save_every: 500
+learning_rate: __LR__
+lora_parameters:
+  rank: __RANK__
+  scale: 20.0
+  dropout: 0.05
