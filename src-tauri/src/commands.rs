@@ -269,7 +269,8 @@ const LOCAL_MODEL: &str = "gemma4:e4b";
 
 /// What setup still has to do: "first_run" (never finished), "renamed" (data just moved over
 /// from the old app; it also covers a missing speech model), "speech_model" (the selected Whisper
-/// model is missing), or None.
+/// model is missing), "cleanup_model" (the built-in engine is on but its model is not fully
+/// downloaded, as after an update from a version with other models), or None.
 pub fn setup_needed(dir: &std::path::Path, settings: &Settings, renamed: bool) -> Option<&'static str> {
     if !dir.join("settings.json").exists() {
         Some("first_run")
@@ -277,6 +278,8 @@ pub fn setup_needed(dir: &std::path::Path, settings: &Settings, renamed: bool) -
         Some("renamed")
     } else if !dir.join("models").join(&settings.whisper_model).exists() {
         Some("speech_model")
+    } else if settings.bundled() && !model_store::model_dir(&dir.join("models"), model()).join("verified.json").exists() {
+        Some("cleanup_model")
     } else {
         None
     }
@@ -654,6 +657,12 @@ mod tests {
         assert!(fix_word(&d, 99, "a", "b").is_err(), "unknown history item");
     }
 
+    fn put_cleanup_model(dir: &std::path::Path) {
+        let mini = model_store::model_dir(&dir.join("models"), model());
+        std::fs::create_dir_all(&mini).unwrap();
+        std::fs::write(mini.join("verified.json"), "{}").unwrap();
+    }
+
     #[test]
     fn setup_needed_when_settings_or_speech_model_missing() {
         let dir = tempfile::tempdir().unwrap();
@@ -663,6 +672,26 @@ mod tests {
         assert_eq!(setup_needed(dir.path(), &s, false), Some("speech_model"));
         std::fs::create_dir_all(dir.path().join("models")).unwrap();
         std::fs::write(dir.path().join("models").join(&s.whisper_model), "x").unwrap();
+        put_cleanup_model(dir.path());
+        assert_eq!(setup_needed(dir.path(), &s, false), None);
+    }
+
+    #[test]
+    fn setup_needed_when_the_bundled_model_is_not_fully_downloaded() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut s = Settings { provider: ProviderKind::Local, local_engine: LocalEngineKind::Bundled, ..Settings::default() };
+        let models = dir.path().join("models");
+        let mini = model_store::model_dir(&models, model());
+        std::fs::write(dir.path().join("settings.json"), "{}").unwrap();
+        std::fs::create_dir_all(models.join("mlx-gemma4-e2b")).unwrap();
+        std::fs::write(models.join(&s.whisper_model), "x").unwrap();
+        assert_eq!(setup_needed(dir.path(), &s, false), Some("cleanup_model"));
+        std::fs::create_dir_all(&mini).unwrap(); // a download that stopped halfway
+        assert_eq!(setup_needed(dir.path(), &s, false), Some("cleanup_model"));
+        s.local_engine = LocalEngineKind::Ollama;
+        assert_eq!(setup_needed(dir.path(), &s, false), None);
+        s.local_engine = LocalEngineKind::Bundled;
+        std::fs::write(mini.join("verified.json"), "{}").unwrap();
         assert_eq!(setup_needed(dir.path(), &s, false), None);
     }
 
@@ -676,6 +705,7 @@ mod tests {
         assert_eq!(setup_needed(dir.path(), &s, false), Some("speech_model"));
         std::fs::create_dir_all(dir.path().join("models")).unwrap();
         std::fs::write(dir.path().join("models").join(&s.whisper_model), "x").unwrap();
+        put_cleanup_model(dir.path());
         assert_eq!(setup_needed(dir.path(), &s, true), Some("renamed"));
         assert_eq!(setup_needed(dir.path(), &s, false), None);
     }

@@ -594,7 +594,7 @@ window.addEventListener("focus", () => {
   if (panel && current !== "Settings") flip(panel, () => renderers[current](panel));
 });
 
-invoke<"first_run" | "speech_model" | "renamed" | null>("needs_setup")
+invoke<"first_run" | "speech_model" | "cleanup_model" | "renamed" | null>("needs_setup")
   .then((setup) => (setup ? startOnboarding(app, renderApp, setup === "first_run" ? undefined : setup) : renderApp()))
   // Say why instead of leaving an empty window.
   .catch((e) => (app.innerHTML = `<p class="startup-error">Voozi could not start: ${esc(String(e))}</p>`));

@@ -227,7 +227,7 @@ const download: Step = async (card, next) => {
   }
   card.innerHTML = `
     <h2>Download</h2>
-    <p>Voozi needs two models to work offline (${gb(m.bytes_needed)} GB, one time).</p>
+    <p>${m.speech_ready ? "Voozi has a new cleanup model, Voozi Mini. It runs on this computer" : "Voozi needs two models to work offline"} (${gb(m.bytes_needed)} GB, one time).</p>
     <button class="primary" id="dl">Download</button>
     <p class="status" id="st"></p>
     <button class="link" id="adv">Advanced: use Ollama or a cloud engine</button>`;
@@ -304,9 +304,9 @@ const practice: Step = async (card, next) => {
   watch();
 };
 
-// "speech_model": settings exist but the chosen speech model is missing.
+// "speech_model", "cleanup_model": settings exist but that model is missing.
 // "renamed": the data just moved over from the old app; greet, re-ask permissions, check models.
-export function startOnboarding(root: HTMLElement, done: () => void, only?: "speech_model" | "renamed") {
+export function startOnboarding(root: HTMLElement, done: () => void, only?: "speech_model" | "cleanup_model" | "renamed") {
   const steps: Step[] =
     only === "renamed"
       ? [renamed, microphone, ...(isMac ? [accessibility] : []), download]
