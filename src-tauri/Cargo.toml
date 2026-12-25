@@ -1,6 +1,6 @@
 [package]
 name = "voozi"
-version = "0.2.2"
+version = "1.0.0"
 description = "Words that learn you. Private voice dictation."
 authors = ["Sai Karthik Sanjeev Kumar"]
 license = "MIT"
