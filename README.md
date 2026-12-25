@@ -30,6 +30,8 @@ Voozi was called Shabdly before 1.0.0. Opening Voozi moves your Shabdly settings
 2. **Let go.** Voozi turns your speech into clean, punctuated text and types it where your cursor is: email, chat, docs, anywhere.
 3. **Fix a word once.** Voozi notices your correction and gets it right next time.
 
+> **Give it a little time.** Voozi may get some words wrong at first, especially Hindi and Hinglish spellings like "aaunga" or "karunga". You might have to correct a word a few times before Voozi learns it for good.
+
 Everything runs on your own computer by default. No account, no subscription, no server.
 
 ## Features
