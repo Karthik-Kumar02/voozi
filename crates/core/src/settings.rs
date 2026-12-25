@@ -1,4 +1,5 @@
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -33,6 +34,38 @@ pub enum Speed {
     Fast,
 }
 
+/// How strict cleanup is about punctuation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", from = "String")]
+pub enum Punctuation {
+    Textbook,
+    #[default]
+    Natural,
+    Casual,
+}
+
+/// An unknown style (a hand edit, a newer version's) reads as the default, never failing the file.
+impl From<String> for Punctuation {
+    fn from(s: String) -> Self {
+        match s.as_str() {
+            "textbook" => Punctuation::Textbook,
+            "casual" => Punctuation::Casual,
+            _ => Punctuation::default(),
+        }
+    }
+}
+
+/// An app's name without the invisible direction marks macOS puts in some (WhatsApp's starts with
+/// U+200E), so it matches what a person types.
+pub fn plain_app_name(name: &str) -> String {
+    name.chars().filter(|c| !matches!(c, '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}')).collect()
+}
+
+/// Chat apps start on Casual.
+pub fn punctuation_presets() -> BTreeMap<String, Punctuation> {
+    ["Messages", "WhatsApp", "Slack", "Discord", "Telegram"].map(|a| (a.to_string(), Punctuation::Casual)).into()
+}
+
 /// New fields carry serde defaults so 0.1.5 files load, and 0.1.5 (which ignores unknown
 /// fields) still reads files written by this version.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -56,6 +89,13 @@ pub struct Settings {
     /// Input device name; `None` means the system default.
     #[serde(default)]
     pub mic: Option<String>,
+    /// The profile for apps without a rule of their own.
+    #[serde(default)]
+    pub punctuation: Punctuation,
+    /// App name as history records it (`frontmost_app`), matched ignoring case. A missing field
+    /// means an older file: it gets the presets.
+    #[serde(default = "punctuation_presets")]
+    pub punctuation_apps: BTreeMap<String, Punctuation>,
 }
 
 fn upgrade_engine() -> LocalEngineKind {
@@ -80,6 +120,14 @@ impl Settings {
     pub fn bundled(&self) -> bool {
         self.provider == ProviderKind::Local && self.local_engine == LocalEngineKind::Bundled
     }
+
+    /// The profile for the app being typed into; no rule or no app means the default.
+    pub fn punctuation_for(&self, app: Option<&str>) -> Punctuation {
+        let key = |name: &str| plain_app_name(name).trim().to_lowercase();
+        app.map(key)
+            .and_then(|a| self.punctuation_apps.iter().find(|(name, _)| key(name) == a))
+            .map_or(self.punctuation, |(_, p)| *p)
+    }
 }
 
 impl Default for Settings {
@@ -96,6 +144,8 @@ impl Default for Settings {
             speed: None,
             builtin_offer_done: true,
             mic: None,
+            punctuation: Punctuation::default(),
+            punctuation_apps: punctuation_presets(),
         }
     }
 }

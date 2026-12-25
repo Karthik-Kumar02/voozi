@@ -137,8 +137,13 @@ pub async fn process(deps: &Deps, mut samples_16k: Vec<f32>) -> Outcome {
         return Outcome::Quiet;
     }
     let dict = deps.dict.lock().unwrap().clone();
+    // Read once, before cleanup: it picks the punctuation profile and goes into history. A failure
+    // means the default profile, never a lost dictation.
+    let platform = deps.platform.clone();
+    let app = tokio::task::spawn_blocking(move || platform.frontmost_app()).await.unwrap_or(None);
+    let profile = settings.punctuation_for(app.as_deref());
     let t = Instant::now();
-    let cleaned = clean(&raw, &dict, settings.language, deps.provider.as_ref()).await;
+    let cleaned = clean(&raw, &dict, settings.language, profile, deps.provider.as_ref()).await;
     let clean_ms = t.elapsed().as_millis();
     if !cleaned.used_words.is_empty() {
         let now = now_ms() / 1000;
@@ -153,12 +158,9 @@ pub async fn process(deps: &Deps, mut samples_16k: Vec<f32>) -> Outcome {
     let platform = deps.platform.clone();
     let text = cleaned.text.clone();
     let t = Instant::now();
-    let (app, (pasted, field)) = tokio::task::spawn_blocking(move || {
-        let app = platform.frontmost_app();
-        (app, insert_into(platform.as_ref(), &text))
-    })
-    .await
-    .unwrap_or((None, (PasteOutcome::Copied, None)));
+    let (pasted, field) = tokio::task::spawn_blocking(move || insert_into(platform.as_ref(), &text))
+        .await
+        .unwrap_or((PasteOutcome::Copied, None));
     // Stage times only, never the transcript.
     eprintln!(
         "timing: audio {audio_ms} ms, asr {asr_ms} ms, cleanup {clean_ms} ms{}, insert {} ms, words {}",
@@ -414,7 +416,7 @@ pub(crate) mod tests {
     use async_trait::async_trait;
     use voozi_core::audio::{SILENT_DB, speech_level_db};
     use voozi_core::providers::{OllamaProvider, Skip};
-    use voozi_core::settings::{Language, LocalEngineKind};
+    use voozi_core::settings::{Language, LocalEngineKind, Punctuation};
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use std::time::Instant;
 
@@ -533,6 +535,27 @@ pub(crate) mod tests {
         (0..16_000).map(|i| ((i as f32) * 0.05).sin() * 0.3).collect()
     }
 
+    #[tokio::test]
+    async fn app_rule_picks_the_profile() {
+        let p = Arc::new(FakePlatform::new(vec![field("", 1)]));
+        let d = deps(p, "see you at 5", Arc::new(Echo));
+        d.settings.lock().unwrap().punctuation_apps.insert("fakeapp".into(), Punctuation::Casual);
+        assert!(matches!(process(&d, speech()).await, Outcome::Inserted { ref text, .. } if text == "See you at 5"));
+        assert_eq!(d.history.lock().unwrap().items.back().unwrap().app.as_deref(), Some("FakeApp"));
+        d.settings.lock().unwrap().punctuation_apps.clear();
+        assert!(matches!(process(&d, speech()).await, Outcome::Inserted { ref text, .. } if text == "See you at 5."));
+    }
+
+    #[tokio::test]
+    async fn a_failing_frontmost_app_does_not_lose_the_dictation() {
+        let p = Arc::new(FakePlatform::new(vec![field("", 1)]));
+        p.fail_frontmost_app();
+        let d = deps(p.clone(), "see you at 5", Arc::new(Echo));
+        assert!(matches!(process(&d, speech()).await, Outcome::Inserted { .. }));
+        assert_eq!(p.pastes(), ["See you at 5."]);
+        assert_eq!(d.history.lock().unwrap().items.back().unwrap().app, None);
+    }
+
     fn enter_now() -> std::sync::mpsc::Receiver<()> {
         let (tx, rx) = std::sync::mpsc::channel();
         tx.send(()).unwrap();
@@ -548,18 +571,18 @@ pub(crate) mod tests {
 
     #[tokio::test]
     async fn correction_is_learned_and_used_next_time() {
-        let p = Arc::new(FakePlatform::new(vec![field("", 1), field("ask kartik now", 1), field("ask kartik now", 1), field("ask Karthik now", 1)]));
+        let p = Arc::new(FakePlatform::new(vec![field("", 1), field("Ask kartik now.", 1), field("Ask kartik now.", 1), field("Ask Karthik now.", 1)]));
         let d = deps(p.clone(), "ask kartik now", Arc::new(Echo));
         let o = process(&d, speech()).await;
         let (at, id, text) = inserted(&o);
         let events = learn_after(&d, text, at, id, Arc::new(AtomicBool::new(false)), enter_now()).await;
         assert_eq!(events.len(), 1);
         assert_eq!(d.dict.lock().unwrap().get("Karthik").unwrap().heard_as, vec!["kartik"]);
-        assert_eq!(d.history.lock().unwrap().items[0].final_text.as_deref(), Some("ask Karthik now"));
+        assert_eq!(d.history.lock().unwrap().items[0].final_text.as_deref(), Some("Ask Karthik now."));
 
         p.set_fields(vec![field("", 2)]);
         process(&d, speech()).await;
-        assert_eq!(p.pastes()[1], "ask Karthik now");
+        assert_eq!(p.pastes()[1], "Ask Karthik now.");
     }
 
     #[tokio::test]
@@ -578,15 +601,15 @@ pub(crate) mod tests {
     async fn password_field_blocks_and_keeps_history() {
         let p = Arc::new(FakePlatform::new(vec![Some(FieldText { value: "".into(), is_password: true, element_id: 1 })]));
         let d = deps(p.clone(), "my secret note", Arc::new(Echo));
-        assert_eq!(process(&d, speech()).await, Outcome::Blocked { text: "my secret note".into() });
-        assert_eq!(d.history.lock().unwrap().items[0].cleaned, "my secret note");
-        assert!(matches!(p.snapshot_clipboard(), ClipboardSnapshot::Text(t) if t == "my secret note"));
+        assert_eq!(process(&d, speech()).await, Outcome::Blocked { text: "My secret note.".into() });
+        assert_eq!(d.history.lock().unwrap().items[0].cleaned, "My secret note.");
+        assert!(matches!(p.snapshot_clipboard(), ClipboardSnapshot::Text(t) if t == "My secret note."));
         assert!(p.pastes().is_empty());
     }
 
     #[tokio::test]
     async fn learned_words_stay_undoable() {
-        let p = Arc::new(FakePlatform::new(vec![field("", 1), field("ask kartik now", 1), field("ask kartik now", 1), field("ask Karthik now", 1)]));
+        let p = Arc::new(FakePlatform::new(vec![field("", 1), field("Ask kartik now.", 1), field("Ask kartik now.", 1), field("Ask Karthik now.", 1)]));
         let d = deps(p.clone(), "ask kartik now", Arc::new(Echo));
         let (at, id, text) = inserted(&process(&d, speech()).await);
         let events = learn_after(&d, text, at, id, Arc::new(AtomicBool::new(false)), enter_now()).await;
@@ -614,8 +637,8 @@ pub(crate) mod tests {
         let p = Arc::new(FakePlatform::new(vec![field("", 1)]));
         p.set_secure_input(true);
         let d = deps(p.clone(), "hello there", Arc::new(Echo));
-        assert_eq!(process(&d, speech()).await, Outcome::SecureInput { text: "hello there".into() });
-        assert!(matches!(p.snapshot_clipboard(), ClipboardSnapshot::Text(t) if t == "hello there"));
+        assert_eq!(process(&d, speech()).await, Outcome::SecureInput { text: "Hello there.".into() });
+        assert!(matches!(p.snapshot_clipboard(), ClipboardSnapshot::Text(t) if t == "Hello there."));
     }
 
     #[tokio::test]
@@ -665,7 +688,7 @@ pub(crate) mod tests {
     async fn switch_provider_uses_local_engine_when_bundled() {
         let (sp, starts) = switch(LocalEngineKind::Bundled, true);
         let d = deps(Arc::new(FakePlatform::new(vec![field("", 1)])), "hello there", sp.clone());
-        assert_eq!(inserted(&process(&d, speech()).await).2, "bundled");
+        assert_eq!(inserted(&process(&d, speech()).await).2, "Bundled.");
         assert_eq!(starts.load(Ordering::SeqCst), 1);
         assert!(!sp.paused());
     }
@@ -705,7 +728,7 @@ pub(crate) mod tests {
 
     #[tokio::test]
     async fn next_dictation_ends_previous_observation() {
-        let p = Arc::new(FakePlatform::new(vec![field("", 1), field("ask kartik now", 1), field("ask kartik now", 1), field("ask Karthik now", 1)]));
+        let p = Arc::new(FakePlatform::new(vec![field("", 1), field("Ask kartik now.", 1), field("Ask kartik now.", 1), field("Ask Karthik now.", 1)]));
         let d = deps(p.clone(), "ask kartik now", Arc::new(Echo));
         let (at, id, text) = inserted(&process(&d, speech()).await);
         let cancel = Arc::new(AtomicBool::new(false));
@@ -724,7 +747,7 @@ pub(crate) mod tests {
 
     #[tokio::test]
     async fn learning_off_learns_nothing() {
-        let p = Arc::new(FakePlatform::new(vec![field("", 1), field("ask kartik now", 1), field("ask kartik now", 1), field("ask Karthik now", 1)]));
+        let p = Arc::new(FakePlatform::new(vec![field("", 1), field("Ask kartik now.", 1), field("Ask kartik now.", 1), field("Ask Karthik now.", 1)]));
         let d = deps(p.clone(), "ask kartik now", Arc::new(Echo));
         d.settings.lock().unwrap().learn_from_corrections = false;
         let (at, id, text) = inserted(&process(&d, speech()).await);
@@ -734,7 +757,7 @@ pub(crate) mod tests {
 
     #[tokio::test]
     async fn history_off_stores_nothing() {
-        let p = Arc::new(FakePlatform::new(vec![field("", 1), field("ask kartik now", 1), field("ask kartik now", 1), field("ask Karthik now", 1)]));
+        let p = Arc::new(FakePlatform::new(vec![field("", 1), field("Ask kartik now.", 1), field("Ask kartik now.", 1), field("Ask Karthik now.", 1)]));
         let d = deps(p.clone(), "ask kartik now", Arc::new(Echo));
         d.settings.lock().unwrap().keep_history = false;
         let (at, id, text) = inserted(&process(&d, speech()).await);

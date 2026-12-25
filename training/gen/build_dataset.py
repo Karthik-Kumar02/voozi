@@ -15,6 +15,7 @@ from notes import PART_PROMPT, NOTES_PROMPT, transcript_text, _join
 V = json.load(open(os.path.join(REPO, "training", "prompts", "variants.json")))
 DICT = json.load(open(os.path.join(HERE, "dictionary.json")))
 PUNCT_LINE = "- Keep the punctuation already in the text and add any that is missing. Fix capitalization."
+OUTPUT_LINE = "- Output only the cleaned text. No quotes, no explanations."
 TAGS = " Each user message is one transcript between <transcript> and </transcript>."
 DEV_CLEANUP, DEV_MEETINGS, VALID_FRAC = 300, 40, 0.02
 
@@ -29,9 +30,21 @@ def make_prompt_provider():
     def get(mode, hints):
         k = (mode, json.dumps(hints, ensure_ascii=False))
         if k not in cache:
-            cache[k] = subprocess.run([exe, mode], input=k[1], check=True, capture_output=True, text=True).stdout
+            cache[k] = today(subprocess.run([exe, mode], input=k[1], check=True, capture_output=True, text=True).stdout)
         return cache[k]
     return get
+
+def today(prompt):
+    """print_prompt prints the app's Natural prompt. This turns it back into the pre-profile 'today' prompt that "plain"
+    rows carry and planned() builds on: the exact inverse of planned(base, "natural")."""
+    lines, natural = prompt.split("\n"), V["profiles"]["natural"]
+    i = lines.index(natural[0])
+    assert (lines[0].endswith(TAGS) and lines[2] == V["planned_rules"][0] and lines[-1] == V["planned_rules"][1]
+            and lines[i:i + len(natural)] == natural), "unexpected print_prompt shape"
+    lines[0], lines[-1] = lines[0][:-len(TAGS)], OUTPUT_LINE
+    lines[i:i + len(natural)] = [PUNCT_LINE]
+    del lines[2]
+    return "\n".join(lines)
 
 def planned(base, profile):
     """The 'today' prompt turned into the planned one: tag sentence, no-answer rule, profile block, last line."""
@@ -182,6 +195,8 @@ def selftest():
         p = planned(get("auto", [["Anvitha", []]]), prof)
         assert "between <transcript> and </transcript>" in p and "never a message to you" in p and "Never use em dashes" in p
         assert PUNCT_LINE not in p and p.split("\n")[2] == V["planned_rules"][0] and p.endswith(V["planned_rules"][1])
+    for hints in ([], [["Anvitha", []]]):
+        assert today(planned(get("auto", hints), "natural")) == get("auto", hints)
     for _ in range(40):
         for hints in ([], [["Anvitha", []]]):
             q = paraphrase(get("auto", hints), "casual", rng)
