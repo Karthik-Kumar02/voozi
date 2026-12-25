@@ -146,6 +146,7 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         poll: Duration::from_millis(250),
         max_observe: Duration::from_secs(60),
         recent_learned: Default::default(),
+        swaps: Default::default(),
     });
 
     // Every event goes to the windows; a recording start also moves the overlay
@@ -226,6 +227,7 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
 
     if let Some(o) = app.get_webview_window("overlay") {
         let _ = o.set_ignore_cursor_events(true);
+        commands::keep_overlay_inactive(&o);
         place_overlay(app.handle());
         let _ = o.show();
     }
@@ -299,6 +301,7 @@ pub fn run() {
             commands::clear_history,
             commands::fix_word_cmd,
             commands::undo_learn,
+            commands::swap_fix,
             commands::recent_learned,
             commands::set_api_key,
             commands::has_api_key,

@@ -4,11 +4,12 @@ use crate::capture::{notice_once, MicEvent, Recorder};
 use crate::gesture::{Action, Gesture, Input};
 use crate::hotkey::HotkeyEvent;
 use crate::observe::observe;
-use crate::platform::{PasteOutcome, Platform, insert_into};
+use crate::platform::{Caret, ClipboardSnapshot, PasteOutcome, Platform, insert_into, paste_over};
 use serde_json::{Value, json};
 use voozi_core::asr::Transcriber;
 use voozi_core::audio::{auto_level, rms, speech_level_db, to_16k_mono};
 use voozi_core::dictionary::Dictionary;
+use voozi_core::flips::locate_fix;
 use voozi_core::history::{History, HistoryItem};
 use voozi_core::learning::{LearnEvent, learn, undo};
 use voozi_core::pipeline::clean;
@@ -16,7 +17,7 @@ use voozi_core::providers::{CleanupProvider, Skip};
 use voozi_core::settings::Settings;
 use voozi_core::store;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -48,6 +49,30 @@ pub struct Deps {
     pub max_observe: Duration,
     /// Words learned this session, oldest first, so the Dictionary tab can undo them after the toast is gone.
     pub recent_learned: Arc<Mutex<Vec<LearnEvent>>>,
+    pub swaps: Swaps,
+}
+
+/// A swap the pill offers for the last paste.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Offer {
+    /// The two words, in the script that was pasted.
+    pub heard: String,
+    pub meant: String,
+    /// The pasted text, without the space `insert_into` may have put before it.
+    pub pasted: String,
+    pub corrected: String,
+    /// Where the paste left the caret. None: never swap in place.
+    pub caret: Option<Caret>,
+}
+
+#[derive(Default)]
+pub struct Swaps {
+    /// The one offer still open, keyed by its dictation's `at_ms`.
+    pending: Mutex<Option<(i64, Offer)>>,
+    /// `at_ms` of the last swapped dictation (0 = none): it teaches nothing.
+    last: AtomicI64,
+    /// Held while pasting: a swap and a new dictation share the clipboard.
+    pasting: Arc<Mutex<()>>,
 }
 
 /// How many learned words stay undoable in the Dictionary tab.
@@ -55,7 +80,7 @@ const RECENT_LEARNED: usize = 10;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Outcome {
-    Inserted { text: String, skipped: Option<Skip>, at_ms: i64, element_id: u64 },
+    Inserted { text: String, skipped: Option<Skip>, at_ms: i64, element_id: u64, offer: Option<Offer> },
     Copied { text: String },
     Blocked { text: String },
     SecureInput { text: String },
@@ -98,6 +123,38 @@ impl Deps {
         self.recent_learned.lock().unwrap().retain(|e| e != event);
     }
 
+    pub(crate) fn store_offer(&self, at_ms: i64, offer: Offer) {
+        *self.swaps.pending.lock().unwrap() = Some((at_ms, offer));
+    }
+
+    pub(crate) fn drop_offer(&self) {
+        self.swaps.pending.lock().unwrap().take();
+    }
+
+    /// Replace the doubted word where it was pasted, or copy the fixed text when
+    /// that place cannot be proven unchanged: "swapped", "copied" or "gone".
+    pub(crate) fn swap(&self, id: i64) -> &'static str {
+        let Some((_, offer)) = self.swaps.pending.lock().unwrap().take_if(|(at, _)| *at == id) else {
+            return "gone";
+        };
+        // Set first: the watcher must not learn from the text changing under it.
+        self.swaps.last.store(id, Ordering::SeqCst);
+        let _pasting = self.swaps.pasting.lock().unwrap_or_else(|e| e.into_inner());
+        let platform = self.platform.as_ref();
+        if let Some(caret) = offer.caret
+            && !platform.secure_input()
+        {
+            let was = platform.focused_field().map(|f| f.value).unwrap_or_default();
+            if platform.select_before_caret(caret, &offer.pasted)
+                && paste_over(platform, caret, &offer.pasted, &offer.corrected, &was)
+            {
+                return "swapped";
+            }
+        }
+        platform.restore_clipboard(ClipboardSnapshot::Text(offer.corrected));
+        "copied"
+    }
+
     pub(crate) fn save_history(&self) {
         if let Some(dir) = &self.data_dir {
             let h = self.history.lock().unwrap().clone();
@@ -127,12 +184,13 @@ pub async fn process(deps: &Deps, mut samples_16k: Vec<f32>) -> Outcome {
     let asr = deps.asr.clone();
     let audio_ms = samples_16k.len() / 16;
     let t = Instant::now();
-    let raw = match tokio::task::spawn_blocking(move || asr.transcribe(&samples_16k, settings.language)).await {
-        Ok(Ok(t)) => t.trim().to_string(),
+    let heard = match tokio::task::spawn_blocking(move || asr.hear(&samples_16k, settings.language)).await {
+        Ok(Ok(h)) => h,
         Ok(Err(e)) => return Outcome::Failed { message: format!("Speech recognition failed: {e}") },
         Err(e) => return Outcome::Failed { message: format!("Speech recognition failed: {e}") },
     };
     let asr_ms = t.elapsed().as_millis();
+    let raw = heard.text.trim().to_string();
     if raw.is_empty() {
         return Outcome::Quiet;
     }
@@ -155,12 +213,23 @@ pub async fn process(deps: &Deps, mut samples_16k: Vec<f32>) -> Outcome {
         deps.save_dict();
     }
 
+    let fix = heard.ask.as_ref().and_then(|ask| locate_fix(&cleaned.text, &raw, ask));
     let platform = deps.platform.clone();
     let text = cleaned.text.clone();
+    let pasting = deps.swaps.pasting.clone();
+    let offering = fix.is_some();
     let t = Instant::now();
-    let (pasted, field) = tokio::task::spawn_blocking(move || insert_into(platform.as_ref(), &text))
-        .await
-        .unwrap_or((PasteOutcome::Copied, None));
+    let (pasted, field, caret) = tokio::task::spawn_blocking(move || {
+        let _pasting = pasting.lock().unwrap_or_else(|e| e.into_inner());
+        let (pasted, field) = insert_into(platform.as_ref(), &text);
+        // Only an offer needs the caret, read while the paste is the last thing that happened.
+        let caret = field.as_ref().filter(|_| offering && pasted == PasteOutcome::Pasted).and_then(|f| {
+            platform.caret().filter(|c| c.element_id == f.element_id)
+        });
+        (pasted, field, caret)
+    })
+    .await
+    .unwrap_or((PasteOutcome::Copied, None, None));
     // Stage times only, never the transcript.
     eprintln!(
         "timing: audio {audio_ms} ms, asr {asr_ms} ms, cleanup {clean_ms} ms{}, insert {} ms, words {}",
@@ -183,7 +252,14 @@ pub async fn process(deps: &Deps, mut samples_16k: Vec<f32>) -> Outcome {
     let text = cleaned.text;
     match (pasted, field) {
         (PasteOutcome::Pasted, Some(f)) => {
-            Outcome::Inserted { text, skipped: cleaned.skipped, at_ms, element_id: f.element_id }
+            let offer = fix.map(|fix| Offer {
+                heard: fix.heard,
+                meant: fix.meant,
+                pasted: text.clone(),
+                corrected: fix.corrected,
+                caret,
+            });
+            Outcome::Inserted { text, skipped: cleaned.skipped, at_ms, element_id: f.element_id, offer }
         }
         (PasteOutcome::Blocked, _) => Outcome::Blocked { text },
         (PasteOutcome::SecureInput, _) => Outcome::SecureInput { text },
@@ -225,6 +301,9 @@ pub async fn learn_after(
     .ok()
     .flatten();
     let Some((baseline, last)) = seen else { return vec![] };
+    if deps.swaps.last.load(Ordering::SeqCst) == at_ms {
+        return vec![];
+    }
 
     let inserted = inserted.trim();
     let mut events = vec![];
@@ -246,6 +325,17 @@ pub async fn learn_after(
 
 /// Emits a Tauri event (name, payload); a plain function so the flow stays testable.
 pub type Emit = Arc<dyn Fn(&str, Value) + Send + Sync>;
+
+/// What the pill says once the text is pasted. The Swap question would cover a notice, so with
+/// one to show there is no offer.
+fn after_paste(skipped: Option<Skip>, paused: bool, notice: Option<&str>, offer: Option<Offer>) -> (Option<&str>, Option<Offer>) {
+    let message = match skipped {
+        Some(_) if paused => Some("Cleanup paused, typing raw text"),
+        Some(why) => Some(why.message()),
+        None => notice,
+    };
+    (message, offer.filter(|_| message.is_none()))
+}
 
 fn overlay(emit: &Emit, state: &str, message: Option<&str>) {
     emit("overlay-state", json!({ "state": state, "message": message }));
@@ -325,6 +415,8 @@ fn run(
             Action::None => {}
             Action::Start => {
                 starts.fetch_add(1, Ordering::SeqCst);
+                // The pill is about to show the recording: the old Swap is over.
+                deps.drop_offer();
                 if let Some((cancel, _)) = watching.lock().unwrap().take() {
                     cancel.store(true, Ordering::SeqCst);
                 }
@@ -359,19 +451,11 @@ fn run(
                     let outcome = process(&deps, samples).await;
                     eprintln!("timing: release to done {} ms", released.elapsed().as_millis());
                     warm.store(true, Ordering::SeqCst);
-                    let (at_ms, element_id, text) = match outcome {
-                        Outcome::Inserted { text, skipped, at_ms, element_id } => {
-                            match skipped {
-                                Some(_) if deps.provider.paused() => {
-                                    overlay(&emit, "error", Some("Cleanup paused, typing raw text"))
-                                }
-                                Some(why) => overlay(&emit, "error", Some(why.message())),
-                                None => match &notice {
-                                    Some(n) => overlay(&emit, "error", Some(n)),
-                                    None => overlay(&emit, "hidden", None),
-                                },
-                            }
-                            (at_ms, element_id, text)
+                    let (at_ms, element_id, text, offer) = match outcome {
+                        Outcome::Inserted { text, skipped, at_ms, element_id, offer } => {
+                            let (message, offer) = after_paste(skipped, deps.provider.paused(), notice.as_deref(), offer);
+                            overlay(&emit, if message.is_some() { "error" } else { "hidden" }, message);
+                            (at_ms, element_id, text, offer)
                         }
                         Outcome::Copied { .. } => return overlay(&emit, "error", Some("Copied, paste it anywhere")),
                         Outcome::Blocked { .. } => {
@@ -393,6 +477,11 @@ fn run(
                     if starts.load(Ordering::SeqCst) != mine {
                         return;
                     }
+                    if let Some(offer) = offer {
+                        let ask = json!({ "id": at_ms, "heard": offer.heard, "meant": offer.meant });
+                        deps.store_offer(at_ms, offer);
+                        emit("swap_offer", ask);
+                    }
                     let cancel = Arc::new(AtomicBool::new(false));
                     let (enter_tx, enter_rx) = channel();
                     *watching.lock().unwrap() = Some((cancel.clone(), enter_tx));
@@ -412,7 +501,9 @@ pub(crate) mod tests {
     use crate::platform::fake::FakePlatform;
     use crate::engine::SwitchProvider;
     use crate::local_engine::{Candidate, LocalEngine, Running};
-    use crate::platform::{ClipboardSnapshot, FieldText};
+    use crate::platform::{Caret, ClipboardSnapshot, FieldText};
+    use voozi_core::asr::Heard;
+    use voozi_core::flips::Ask;
     use async_trait::async_trait;
     use voozi_core::audio::{SILENT_DB, speech_level_db};
     use voozi_core::providers::{OllamaProvider, Skip};
@@ -465,6 +556,7 @@ pub(crate) mod tests {
             poll: Duration::from_millis(5),
             max_observe: Duration::from_secs(2),
             recent_learned: Default::default(),
+            swaps: Default::default(),
         }
     }
 
@@ -763,5 +855,246 @@ pub(crate) mod tests {
         let (at, id, text) = inserted(&process(&d, speech()).await);
         learn_after(&d, text, at, id, Arc::new(AtomicBool::new(false)), enter_now()).await;
         assert!(d.history.lock().unwrap().items.is_empty());
+    }
+
+    struct FakeHeard(Heard);
+    impl Transcriber for FakeHeard {
+        fn transcribe(&self, _s: &[f32], _l: Language) -> anyhow::Result<String> {
+            Ok(self.0.text.clone())
+        }
+        fn hear(&self, _s: &[f32], _l: Language) -> anyhow::Result<Heard> {
+            Ok(self.0.clone())
+        }
+    }
+
+    /// Made up: "I will come tomorrow", with ने where नहीं was meant.
+    const NE: &str = "मैं कल ने आऊँगा।";
+    const NAHIN: &str = "मैं कल नहीं आऊँगा।";
+    /// Already in the field: the emoji is two UTF-16 units, and a space gets added after it.
+    const BEFORE: &str = "नोट 😀";
+
+    fn heard(text: &str) -> Heard {
+        Heard { text: text.into(), ask: Some(Ask { heard: "ने".into(), meant: "नहीं".into(), nth: 0 }) }
+    }
+
+    fn deps_heard(p: Arc<FakePlatform>, h: Heard) -> Deps {
+        Deps { asr: Arc::new(FakeHeard(h)), ..deps(p, "", Arc::new(Echo)) }
+    }
+
+    /// A field that holds `BEFORE`, then the paste.
+    fn swap_field() -> (Arc<FakePlatform>, Caret) {
+        let after = format!("{BEFORE} {NE}");
+        let p = Arc::new(FakePlatform::new(vec![field(BEFORE, 1), field(&after, 1)]));
+        let caret = Caret { element_id: 1, offset: after.encode_utf16().count() };
+        p.set_document(&after);
+        p.set_caret(Some(caret));
+        p.restore_clipboard(ClipboardSnapshot::Text("mine".into()));
+        (p, caret)
+    }
+
+    async fn offered(d: &Deps) -> (i64, Offer) {
+        match process(d, speech()).await {
+            Outcome::Inserted { at_ms, offer: Some(o), .. } => (at_ms, o),
+            other => panic!("expected an offer, got {other:?}"),
+        }
+    }
+
+    fn clip(p: &FakePlatform) -> String {
+        match p.snapshot_clipboard() {
+            ClipboardSnapshot::Text(t) => t,
+            other => panic!("expected text, got {other:?}"),
+        }
+    }
+
+    /// Nothing typed over the user's text: the fix is on the clipboard.
+    fn assert_copied(d: &Deps, p: &FakePlatform, at_ms: i64) {
+        assert_eq!(d.swap(at_ms), "copied");
+        assert_eq!(p.pastes(), [format!(" {NE}")]);
+        assert_eq!(clip(p), NAHIN);
+    }
+
+    #[tokio::test]
+    async fn swap_replaces_in_place_when_caret_is_still() {
+        let (p, caret) = swap_field();
+        let d = deps_heard(p.clone(), heard(NE));
+        let (at, offer) = offered(&d).await;
+        assert_eq!((offer.heard.as_str(), offer.meant.as_str()), ("ने", "नहीं"));
+        assert_eq!((offer.pasted.as_str(), offer.corrected.as_str(), offer.caret), (NE, NAHIN, Some(caret)));
+        d.store_offer(at, offer);
+        assert_eq!(d.swap(at + 1), "gone");
+        p.set_fields(vec![field(&format!("{BEFORE} {NE}"), 1), field(&format!("{BEFORE} {NAHIN}"), 1)]);
+        assert_eq!(d.swap(at), "swapped");
+        // The space before the text is not selected, so it stays.
+        assert_eq!(p.selections(), [NE]);
+        assert_eq!(p.pastes().last().unwrap(), NAHIN);
+        assert_eq!(clip(&p), "mine", "the user's clipboard is back");
+        assert_eq!(d.swap(at), "gone");
+        assert_eq!(p.pastes().len(), 2);
+    }
+
+    #[tokio::test]
+    async fn a_dropped_or_replaced_offer_does_nothing() {
+        let (p, _) = swap_field();
+        let d = deps_heard(p.clone(), heard(NE));
+        let (at, offer) = offered(&d).await;
+        d.store_offer(at, offer.clone());
+        d.drop_offer();
+        assert_eq!(d.swap(at), "gone");
+        d.store_offer(at, offer.clone());
+        d.store_offer(at + 1, offer);
+        assert_eq!(d.swap(at), "gone");
+        assert!(p.selections().is_empty());
+        assert_eq!(clip(&p), "mine");
+    }
+
+    #[tokio::test]
+    async fn swap_copies_when_caret_moved() {
+        for moved in [Caret { element_id: 1, offset: 3 }, Caret { element_id: 2, offset: 22 }] {
+            let (p, _) = swap_field();
+            let d = deps_heard(p.clone(), heard(NE));
+            let (at, offer) = offered(&d).await;
+            d.store_offer(at, offer);
+            p.set_caret(Some(moved));
+            assert_copied(&d, &p, at);
+            assert!(p.selections().is_empty());
+        }
+    }
+
+    #[tokio::test]
+    async fn swap_copies_when_caret_unknown() {
+        let (p, caret) = swap_field();
+        p.set_caret(None);
+        let d = deps_heard(p.clone(), heard(NE));
+        let (at, offer) = offered(&d).await;
+        assert_eq!(offer.caret, None);
+        d.store_offer(at, offer);
+        p.set_caret(Some(caret));
+        assert_copied(&d, &p, at);
+    }
+
+    /// The caret belongs to another element than the one pasted into.
+    #[tokio::test]
+    async fn swap_copies_when_focus_left_before_the_caret_read() {
+        let (p, caret) = swap_field();
+        p.set_caret(Some(Caret { element_id: 9, ..caret }));
+        let d = deps_heard(p.clone(), heard(NE));
+        assert_eq!(offered(&d).await.1.caret, None);
+    }
+
+    #[tokio::test]
+    async fn swap_copies_when_selection_differs() {
+        let (p, _) = swap_field();
+        let d = deps_heard(p.clone(), heard(NE));
+        let (at, offer) = offered(&d).await;
+        d.store_offer(at, offer);
+        p.set_document(&format!("{BEFORE} {NE}").replace("कल", "आज"));
+        assert_copied(&d, &p, at);
+        assert!(p.selections().is_empty());
+    }
+
+    #[tokio::test]
+    async fn swap_copies_under_secure_input() {
+        let (p, _) = swap_field();
+        let d = deps_heard(p.clone(), heard(NE));
+        let (at, offer) = offered(&d).await;
+        d.store_offer(at, offer);
+        p.set_secure_input(true);
+        assert_copied(&d, &p, at);
+        assert!(p.selections().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_paste_that_fails_after_the_selection_puts_the_caret_back() {
+        let (p, caret) = swap_field();
+        let d = deps_heard(p.clone(), heard(NE));
+        let (at, offer) = offered(&d).await;
+        d.store_offer(at, offer);
+        p.fail_paste();
+        assert_copied(&d, &p, at);
+        assert_eq!(p.selections(), [NE]);
+        assert_eq!(p.placed(), [caret]);
+    }
+
+    #[tokio::test]
+    async fn swap_says_copied_when_the_field_never_changes() {
+        let (p, caret) = swap_field();
+        let d = deps_heard(p.clone(), heard(NE));
+        let (at, offer) = offered(&d).await;
+        d.store_offer(at, offer);
+        // The paste is sent, but the field keeps showing the old text.
+        assert_eq!(d.swap(at), "copied");
+        assert_eq!(p.pastes(), [format!(" {NE}"), NAHIN.to_string()]);
+        assert_eq!(p.placed(), [caret], "nothing stays selected");
+        assert_eq!(clip(&p), NAHIN, "a paste may still be on its way: not the old clipboard");
+    }
+
+    #[tokio::test]
+    async fn swap_waits_for_a_late_field_but_not_for_ever() {
+        for (reads, want, held) in [(10, "swapped", "mine"), (40, "copied", NAHIN)] {
+            let (p, _) = swap_field();
+            let d = deps_heard(p.clone(), heard(NE));
+            let (at, offer) = offered(&d).await;
+            d.store_offer(at, offer);
+            let mut fields = vec![field(&format!("{BEFORE} {NE}"), 1); reads];
+            fields.push(field(&format!("{BEFORE} {NAHIN}"), 1));
+            p.set_fields(fields);
+            assert_eq!(d.swap(at), want, "after {reads} reads");
+            assert_eq!(clip(&p), held, "after {reads} reads");
+        }
+    }
+
+    #[tokio::test]
+    async fn swap_is_confirmed_by_the_caret_when_the_field_hides_its_text() {
+        let (p, caret) = swap_field();
+        let d = deps_heard(p.clone(), heard(NE));
+        let (at, offer) = offered(&d).await;
+        d.store_offer(at, offer);
+        p.set_fields(vec![field("", 1)]);
+        let offset = caret.offset - NE.encode_utf16().count() + NAHIN.encode_utf16().count();
+        p.set_caret_after_paste(Caret { offset, ..caret });
+        assert_eq!(d.swap(at), "swapped");
+        assert_eq!(clip(&p), "mine");
+    }
+
+    #[test]
+    fn the_swap_question_never_covers_a_notice() {
+        let offer = Offer { heard: "a".into(), meant: "b".into(), pasted: "a".into(), corrected: "b".into(), caret: None };
+        assert_eq!(after_paste(None, false, None, Some(offer.clone())), (None, Some(offer.clone())));
+        for (skipped, paused, notice) in
+            [(Some(Skip::TooSlow), false, None), (Some(Skip::EngineError), true, None), (None, false, Some("Mic not found"))]
+        {
+            let (message, kept) = after_paste(skipped, paused, notice, Some(offer.clone()));
+            assert!(message.is_some() && kept.is_none(), "{skipped:?} {notice:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn swapped_dictation_learns_nothing() {
+        let p = Arc::new(FakePlatform::new(vec![field("", 1)]));
+        let d = deps_heard(p.clone(), heard("ask kartik ने"));
+        let (at, offer) = offered(&d).await;
+        let pasted = offer.pasted.clone();
+        d.store_offer(at, offer);
+        assert_eq!(d.swap(at), "copied");
+        // The user then fixes a name: a swapped dictation learns not even that.
+        let edited = pasted.replace("kartik", "Karthik");
+        assert_ne!(edited, pasted);
+        p.set_fields(vec![field(&pasted, 1), field(&pasted, 1), field(&edited, 1)]);
+        let events = learn_after(&d, pasted, at, 1, Arc::new(AtomicBool::new(false)), enter_now()).await;
+        assert!(events.is_empty());
+        assert!(d.dict.lock().unwrap().entries.is_empty());
+        assert_eq!(d.history.lock().unwrap().items[0].final_text, None);
+    }
+
+    #[tokio::test]
+    async fn no_offer_without_an_ask_or_a_match() {
+        // Nothing doubted; or the doubted word is not in what was pasted.
+        let none = Heard { text: NE.into(), ask: None };
+        for h in [none, heard("मैं कल आऊँगा।")] {
+            let p = Arc::new(FakePlatform::new(vec![field("", 1)]));
+            p.set_caret(Some(Caret { element_id: 1, offset: 0 }));
+            let d = deps_heard(p, h);
+            assert!(matches!(process(&d, speech()).await, Outcome::Inserted { offer: None, .. }));
+        }
     }
 }

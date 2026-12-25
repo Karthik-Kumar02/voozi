@@ -331,6 +331,10 @@ html:has(.overlay-body) { background: transparent; }
 /* Text keeps its natural width while the pill springs to size (the pill clips it); only a long label ellipsizes. */
 .pill .text { flex: none; max-width: 200px; overflow: hidden; text-overflow: ellipsis; }
 .pill.toast .text { max-width: 150px; }
+/* Heard by screen readers, never seen. */
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+/* Sentences that must be read whole take a second line instead of an ellipsis. */
+.pill .text.wrap { white-space: normal; text-align: center; line-height: 1.25; }
 .pill button, .pill button:hover:not(:disabled) {
   background: none;
   color: #e2c17f;

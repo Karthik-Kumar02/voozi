@@ -1,6 +1,7 @@
 /// <reference types="vite/client" />
 // The pill at the bottom of the screen: bars that follow the voice while recording, folding into
-// pulsing dots while processing, short notices, and the "Learned" toast with Undo.
+// pulsing dots while processing, short notices, and the toasts: "Learned" with Undo, a doubted
+// word with Swap.
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { drive, enter, onFrame, reduceMotion } from "./motion";
@@ -22,6 +23,7 @@ listen<Glass>("glass-changed", ({ payload }) => setGlass(payload));
 
 const pill = document.getElementById("pill")!;
 const canvas = document.getElementById("wave") as HTMLCanvasElement;
+const said = document.getElementById("said")!; // what VoiceOver reads out
 const ctx = canvas.getContext("2d")!;
 
 // Pill geometry in CSS px. recW and thinkW are whole-pill widths; the canvas gets the width minus the padding.
@@ -160,6 +162,7 @@ function apply() {
 function settled() {
   if (presence.target !== 0) return;
   pill.hidden = true;
+  said.textContent = ""; // so the same words are announced again next time
   drawing(false);
   invoke("overlay_interactive", { on: false });
 }
@@ -192,6 +195,7 @@ function show(html: string, cls: string, fold?: 0 | 1) {
   canvas.hidden = fold === undefined;
   pill.insertAdjacentHTML("beforeend", html);
   pill.hidden = false;
+  said.textContent = pill.querySelector(".text")?.textContent ?? "";
   drawing(fold !== undefined);
   if (fold !== undefined) drive(morph.to(fold), noop);
   const [w, h] = measure(fold);
@@ -274,6 +278,7 @@ function onLearned(payload: { events: LearnEvent[] }) {
   const shown = payload.events.filter((e) => e.kind !== "hint_only");
   if (!shown.length) return;
   const words = [...new Set(shown.map((e) => e.word))].join(", ");
+  window.clearTimeout(toastTimer); // the latest toast wins, with its own full time
   show(`<span class="text">Learned: ${escapeHtml(words)}</span><button id="undo">Undo</button>`, "toast");
   invoke("overlay_interactive", { on: true });
   document.getElementById("undo")!.onclick = async () => {
@@ -286,5 +291,28 @@ function onLearned(payload: { events: LearnEvent[] }) {
 
 listen<{ events: LearnEvent[] }>("learned", ({ payload }) => onLearned(payload));
 
+type SwapOffer = { id: number; heard: string; meant: string };
+
+function onSwapOffer({ id, heard, meant }: SwapOffer) {
+  window.clearTimeout(toastTimer);
+  show(`<span class="text wrap">Heard ${escapeHtml(heard)}. Meant ${escapeHtml(meant)}?</span><button id="swap">Swap</button>`, "toast");
+  invoke("overlay_interactive", { on: true });
+  const button = document.getElementById("swap") as HTMLButtonElement;
+  button.onclick = async () => {
+    button.disabled = true;
+    window.clearTimeout(toastTimer);
+    const done = await invoke<"swapped" | "copied" | "gone">("swap_fix", { id }).catch(() => "gone" as const);
+    // A newer recording or toast may own the pill by now.
+    if (!button.isConnected) return;
+    if (done === "gone") return hideSoon(0);
+    const said = done === "swapped" ? "Swapped" : "Copied the fix. Paste it where you want.";
+    show(`<span class="text wrap">${said}</span>`, "notice");
+    hideSoon(done === "swapped" ? 1200 : 3000);
+  };
+  toastTimer = window.setTimeout(() => hideSoon(0), 6000);
+}
+
+listen<SwapOffer>("swap_offer", ({ payload }) => onSwapOffer(payload));
+
 // Dev only: drive the pill from the browser console at http://localhost:1420/src/overlay.html.
-if (import.meta.env.DEV) Object.assign(window, { pill: { state: onState, learned: onLearned } });
+if (import.meta.env.DEV) Object.assign(window, { pill: { state: onState, learned: onLearned, swap: onSwapOffer } });

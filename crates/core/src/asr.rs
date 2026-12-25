@@ -1,4 +1,5 @@
 //! Speech recognition with whisper.cpp. Takes 16 kHz mono samples; no OS calls.
+use crate::flips::{Ask, Tok, Word, ask_for, unsure_below, words_from_tokens};
 use crate::models::ModelFile;
 use crate::settings::Language;
 use anyhow::Context;
@@ -24,8 +25,21 @@ pub const WHISPER_MODELS: [ModelFile; 2] = [
     },
 ];
 
+/// What Whisper made of a recording.
+#[derive(Debug, Clone, Default)]
+pub struct Heard {
+    pub text: String,
+    /// A watched word it was unsure of. `text` is left as heard.
+    pub ask: Option<Ask>,
+}
+
 pub trait Transcriber: Send + Sync {
     fn transcribe(&self, samples_16k: &[f32], lang: Language) -> anyhow::Result<String>;
+
+    /// The transcript and what is doubtful in it. Wrappers must forward this.
+    fn hear(&self, samples_16k: &[f32], lang: Language) -> anyhow::Result<Heard> {
+        Ok(Heard { text: self.transcribe(samples_16k, lang)?, ask: None })
+    }
 }
 
 /// Encoder frames used to detect the language: 10 s instead of 30 s. Matched
@@ -98,8 +112,29 @@ fn threads() -> usize {
     std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4)
 }
 
+/// The words of the last decode on `state`, each with its probability.
+/// Segment by segment, as the transcript is put together.
+fn words(state: &WhisperState, eot: WhisperTokenId) -> Vec<Word> {
+    state
+        .as_iter()
+        .flat_map(|segment| {
+            let toks: Vec<Tok> = (0..segment.n_tokens())
+                .filter_map(|i| segment.get_token(i))
+                // Ids from `eot` up are markers (end of text, timestamps), not speech.
+                .filter(|t| t.token_id() < eot)
+                .filter_map(|t| Some(Tok { bytes: t.to_bytes().ok()?.to_vec(), p: t.token_data().p }))
+                .collect();
+            words_from_tokens(&toks)
+        })
+        .collect()
+}
+
 impl Transcriber for WhisperAsr {
     fn transcribe(&self, samples_16k: &[f32], lang: Language) -> anyhow::Result<String> {
+        Ok(self.hear(samples_16k, lang)?.text)
+    }
+
+    fn hear(&self, samples_16k: &[f32], lang: Language) -> anyhow::Result<Heard> {
         let mut state = self.ctx.create_state()?;
         let mut params = FullParams::new(SamplingStrategy::Greedy { best_of: 1 });
         params.set_language(Some(self.lang_code(samples_16k, lang)));
@@ -114,6 +149,12 @@ impl Transcriber for WhisperAsr {
         params.set_n_threads(threads() as i32);
         state.full(params, samples_16k)?;
         let text: Vec<String> = state.as_iter().filter_map(|s| s.to_str_lossy().ok().map(|t| t.trim().to_string())).collect();
-        Ok(text.join(" ").trim().to_string())
+        let text = text.join(" ").trim().to_string();
+        // The English setting is never asked: no Hindi to flip.
+        let ask = match lang {
+            Language::English => None,
+            _ => ask_for(&text, &words(&state, self.ctx.token_eot()), unsure_below()),
+        };
+        Ok(Heard { text, ask })
     }
 }

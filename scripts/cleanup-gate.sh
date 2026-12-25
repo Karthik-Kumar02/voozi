@@ -3,7 +3,7 @@
 # Runs the live cleanup checks on one MLX model (Voozi Mini) under each punctuation profile.
 # It starts src-tauri/engines/mac/voozi-engine on an APFS clone of the folder (the original is only
 # read), and stops it and deletes the clone on any exit, Ctrl-C included.
-# Checks: spike_cases, punct_bench and instruct_bench. The spike check is judged from its SUMMARY
+# Checks: spike_cases, punct_bench, instruct_bench and flips_roman. The spike check is judged from its SUMMARY
 # line against the approved Mini bar: pass >= 14/15, and under textbook and natural final
 # punctuation >= 14/15. The other checks are judged by exit code.
 set -eu
@@ -14,7 +14,7 @@ export PATH=/opt/homebrew/opt/rustup/bin:$PATH
 url=http://127.0.0.1:8096
 if curl -fs "$url/health" >/dev/null 2>&1; then echo "GATE FAIL (port 8096 is already in use)"; exit 1; fi
 # Build before the engine starts, so it is not left idle through a compile.
-cargo test --release -p voozi-core --test spike_cases --test punct_bench --test instruct_bench --no-run || { echo "GATE FAIL (build)"; exit 1; }
+cargo test --release -p voozi-core --test spike_cases --test punct_bench --test instruct_bench --test flips_roman --no-run || { echo "GATE FAIL (build)"; exit 1; }
 
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/voozi-gate.XXXXXX")
 pid=
@@ -49,7 +49,7 @@ check() {
   rc=0
   cargo test --release -p voozi-core --test "$1" -- --ignored --nocapture >"$tmp/$1.log" 2>&1 || rc=$?
   line=$(grep "^$2 " "$tmp/$1.log") || { line=; tail -20 "$tmp/$1.log"; }
-  grep -E '(^| )case [0-9]+: FAIL| misses: ' "$tmp/$1.log" || :
+  grep -E '(^| )case [0-9]+: (FAIL|MISS)| misses: ' "$tmp/$1.log" || :
   echo "${line:-$2 line missing}"
 }
 
@@ -67,6 +67,8 @@ for profile in textbook natural casual; do
   [ "$rc" -eq 0 ] && [ -n "$line" ] || fails="$fails $profile:punct"
   check instruct_bench INSTRUCT
   [ "$rc" -eq 0 ] && [ -n "$line" ] || fails="$fails $profile:instruct"
+  check flips_roman ROMAN
+  [ "$rc" -eq 0 ] && [ -n "$line" ] || fails="$fails $profile:roman"
 done
 
 if [ -n "$fails" ]; then echo "GATE FAIL (${fails# })"; exit 1; fi
